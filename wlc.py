@@ -37,12 +37,12 @@ async def on_member_join(member: discord.Member):
     embed = discord.Embed(
         title="Welcome!",
         description=f"Hey {member.mention}, welcome to **{member.guild.name}**!",
-        color=discord.Color.blurple(),
+        color=2067276,
     )
     embed.set_thumbnail(url=member.display_avatar.url)
     embed.set_footer(text=f"Member #{member.guild.member_count}")
     await channel.send(embed=embed)
-
+    print("welcomed someone!")
     await update_status(member.guild.member_count)
 
 bot.run(WELCOMER_TOKEN)
