@@ -1,0 +1,5 @@
+# Tested on Python 3.13. Use a virtual environment.
+aiohttp>=3.11,<4
+discord.py>=2.5,<3
+matplotlib>=3.9,<4
+python-dotenv>=1,<2

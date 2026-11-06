@@ -1,91 +1,47 @@
+"""Optional, best-effort command audit logging."""
+import asyncio
+import logging
 import os
+
 import aiohttp
 import discord
-
 from dotenv import load_dotenv
+
 load_dotenv()
-
-WEBHOOK_URL = os.getenv("LOG_WEBHOOK_URL")
-
-
-async def send_log(embed: dict):
-    async with aiohttp.ClientSession() as session:
-        await session.post(
-            WEBHOOK_URL,
-            json={
-                "username": "Genie Log System",
-                "avatar_url": "https://l3gh.com/assets/images/home-favicon.jpg",
-                "embeds": [embed]
-            }
-        )
+log = logging.getLogger(__name__)
+WEBHOOK_URL = os.getenv("LOG_WEBHOOK_URL", "")
+_tasks: set[asyncio.Task] = set()
 
 
-async def log_command(ctx, command_name):
-    display_name = ctx.author.display_name
-    username = str(ctx.author)
+async def send_log(embed: dict) -> None:
+    if not WEBHOOK_URL:
+        return
+    try:
+        timeout = aiohttp.ClientTimeout(total=5)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(WEBHOOK_URL, json={"username": "Genie Log System", "embeds": [embed]}) as response:
+                response.raise_for_status()
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        # Never log the URL: Discord webhook URLs contain credentials.
+        log.warning("Command audit webhook failed")
 
-    is_dm = ctx.guild is None
 
-    server_name = None
-    guild_id = None
+def _schedule(embed: dict) -> None:
+    if WEBHOOK_URL:
+        task = asyncio.create_task(send_log(embed))
+        _tasks.add(task)
+        task.add_done_callback(_tasks.discard)
 
-    if not is_dm:
-        server_name = ctx.guild.name
-        guild_id = str(ctx.guild.id)
 
-    embed = {
+async def log_interaction(interaction: discord.Interaction, command_name: str) -> None:
+    """Queue logging without delaying the interaction acknowledgement."""
+    user = interaction.user
+    guild = interaction.guild
+    _schedule({
         "title": f"/{command_name}",
         "color": 16448246,
-        "thumbnail": {
-            "url": str(ctx.client.user.display_avatar.url)
-        },
         "fields": [
-            {
-                "name": "User",
-                "value": f"{display_name} ({username})",
-                "inline": False
-            },
-            {
-                "name": "Location",
-                "value": "DM" if is_dm else f"{server_name} ({guild_id})",
-                "inline": False
-            }
-        ]
-    }
-
-    await send_log(embed)
-
-async def log_interaction(interaction: discord.Interaction, command_name: str):
-    display_name = interaction.user.display_name
-    username = str(interaction.user)
-
-    is_dm = interaction.guild is None
-
-    server_name = None
-    guild_id = None
-
-    if not is_dm:
-        server_name = interaction.guild.name
-        guild_id = str(interaction.guild.id)
-
-    embed = {
-        "title": f"/{command_name}",
-        "color": 16448246,
-        "thumbnail": {
-            "url": str(interaction.client.user.display_avatar.url)
-        },
-        "fields": [
-            {
-                "name": "User",
-                "value": f"{display_name} ({username})",
-                "inline": False
-            },
-            {
-                "name": "Location",
-                "value": "DM" if is_dm else f"{server_name} ({guild_id})",
-                "inline": False
-            }
-        ]
-    }
-
-    await send_log(embed)
+            {"name": "User", "value": f"{user.display_name} ({user})"[:1024], "inline": False},
+            {"name": "Location", "value": f"{guild.name} ({guild.id})"[:1024] if guild else "DM", "inline": False},
+        ],
+    })

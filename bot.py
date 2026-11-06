@@ -8,6 +8,10 @@
 import asyncio
 import re
 import io
+import logging
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.parse import quote
 import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -22,14 +26,12 @@ import matplotlib.ticker as mticker
 from discord import app_commands
 from discord.ext import commands
 from dotenv import load_dotenv
-from logger import log_command
 from logger import log_interaction
 
 load_dotenv()
 
 DISCORD_TOKEN: str        = os.getenv("DISCORD_TOKEN", "")
 BS_API_KEY:    str        = os.getenv("BS_API_KEY", "")
-GUILD_ID:      int | None = int(gid) if (gid := os.getenv("GUILD_ID")) else None
 
 BS_BASE = "https://api.brawlstars.com/v1"
 BS_BLUE = 0x1565C0
@@ -40,13 +42,18 @@ BS_RED  = 0xD32F2F
 #  DATABASE  (SQLite — zero extra deps)
 # ══════════════════════════════════════════════════════════
 
-DB_PATH = "linked_tags.db"
+DB_PATH = Path(os.getenv("DATABASE_PATH", Path(__file__).resolve().parent / "linked_tags.db")).expanduser()
 
 
-def _db() -> sqlite3.Connection:
+@contextmanager
+def _db():
     con = sqlite3.connect(DB_PATH)
     con.row_factory = sqlite3.Row
-    return con
+    try:
+        with con:
+            yield con
+    finally:
+        con.close()
 
 
 def db_init() -> None:
@@ -100,7 +107,7 @@ class BSError(Exception):
 
 def _norm(tag: str) -> str:
     """Strip # and uppercase."""
-    return tag.lstrip("#").strip().upper()
+    return tag.strip().lstrip("#").strip().upper()
 
 
 def _norm_tag(t: str) -> str:
@@ -108,28 +115,40 @@ def _norm_tag(t: str) -> str:
 
 def _enc(tag: str) -> str:
     """URL-encode tag for API path."""
-    return f"%23{_norm(tag)}"
+    return quote(f"#{_norm(tag)}", safe="")
 
 
 async def bs_get(session: aiohttp.ClientSession, path: str) -> dict | list:
-    url     = f"{BS_BASE}{path}"
-    headers = {"Authorization": f"Bearer {BS_API_KEY}"}
-    async with session.get(url, headers=headers) as resp:
-        data = await resp.json(content_type=None)
-        if resp.status != 200:
-            raise BSError(
-                resp.status,
-                data.get("reason", "unknown"),
-                data.get("message", str(data)),
-            )
-        return data
+    """Fetch JSON from the Brawl API and translate failures for commands."""
+    try:
+        async with session.get(
+            f"{BS_BASE}{path}",
+            headers={"Authorization": f"Bearer {BS_API_KEY}"},
+            timeout=aiohttp.ClientTimeout(total=10),
+        ) as resp:
+            try:
+                data = await resp.json(content_type=None)
+            except (ValueError, aiohttp.ClientError):
+                raise BSError(resp.status, "invalid_response", "The Brawl Stars API returned an invalid response.") from None
+            if resp.status != 200:
+                details = data if isinstance(data, dict) else {}
+                message = details.get("message") or details.get("reason") or "The Brawl Stars API request failed."
+                raise BSError(resp.status, details.get("reason", "unknown"), str(message))
+            if not isinstance(data, (dict, list)):
+                raise BSError(resp.status, "invalid_response", "The Brawl Stars API returned an invalid response.")
+            return data
+    except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+        raise BSError(0, "connection_error", "Could not reach the Brawl Stars API. Please try again.") from exc
 
 
 # ══════════════════════════════════════════════════════════
 #  BOT SETUP
 # ══════════════════════════════════════════════════════════
 
-intents = discord.Intents.default()
+_graph_lock = asyncio.Lock()
+
+intents = discord.Intents.none()
+intents.guilds = True
 bot = commands.Bot(
     command_prefix="bs!",
     intents=intents,
@@ -147,6 +166,19 @@ async def on_ready() -> None:
         print(f"Sync failed: {e}")
 
     print(f"Successfully logged in as {bot.user} ({bot.user.id})")
+
+
+@bot.tree.error
+async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError) -> None:
+    logging.getLogger(__name__).error("Application command failed", exc_info=(type(error), error, error.__traceback__))
+    message = "Something went wrong while handling that command. Please try again."
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
+    except discord.HTTPException:
+        logging.getLogger(__name__).warning("Could not send command error response")
 
 
 # ══════════════════════════════════════════════════════════
@@ -346,9 +378,6 @@ def build_trophy_graph(
     """
     trophies = history
     xs       = list(range(len(trophies)))
-
-    median   = sorted(trophies)[len(trophies) // 2]
-    trophies = [max(min(t, median * 2), 0) for t in trophies]
 
     fig, ax = plt.subplots(figsize=(11, 5.2), dpi=150)
     fig.patch.set_facecolor(_BG)
@@ -658,11 +687,11 @@ async def battlelog_cmd(
                     tc = sum(b.get("trophyChange", 0) for b in brawlers_data)
             break
 
-        label     = (brawler or "brawler error <:warn:1497917334722052136>").title()
+        label     = (brawler or "Unknown brawler").title()
         emoji     = MODE_EMOJI.get(mode, "🎮")
         res_icon  = f"`#{rank}`" if rank is not None else RESULT_ICON.get(result, "❓")
         tc_str    = f"  ({'+' if tc and tc > 0 else ''}{tc}<:trophy:1497229732448829580>)" if tc is not None else ""
-        mode_name = MODE_NAME.get(mode, "mode name error <:warn:1497917334722052136>")
+        mode_name = MODE_NAME.get(mode, _fmt_mode(mode))
         lines.append(f"{res_icon} {emoji} **{mode_name}** · {label}{tc_str}")
 
     em = _embed(f"<:mapmaker:1497229729944571984>  Battle Log — {p.get('name','?')} #{bs_tag}")
@@ -931,7 +960,7 @@ async def events_cmd(interaction: discord.Interaction) -> None:
 
     events = data if isinstance(data, list) else data.get("items", [])
     em = _embed("<:calendar:1497229708998475866>  Current Event Rotation", color=0x6A1B9A)
-    for ev in events:
+    for ev in events[:25]:
         event    = ev.get("event", {})
         slot     = ev.get("slotId", "?")
         mode     = event.get("mode", "?")
@@ -951,6 +980,8 @@ async def events_cmd(interaction: discord.Interaction) -> None:
         )
     if not events:
         em.description = "No events found."
+    elif len(events) > 25:
+        em.set_footer(text=f"Showing 25 of {len(events)} events • api.brawlstars.com")
     await interaction.followup.send(embed=em)
 
 
@@ -972,7 +1003,7 @@ async def brawlerlist_cmd(interaction: discord.Interaction) -> None:
 
     brawlers = sorted(_items(data), key=lambda b: b.get("name", ""))
     cols     = [brawlers[i::3] for i in range(3)]
-    rows_n   = max(len(c) for c in cols)
+    rows_n   = max((len(c) for c in cols), default=0)
     lines    = []
     for i in range(rows_n):
         row = "  ".join(
@@ -982,8 +1013,13 @@ async def brawlerlist_cmd(interaction: discord.Interaction) -> None:
         lines.append(row)
 
     em = _embed(f"🥊  All Brawlers ({len(brawlers)})")
-    em.description = f"```\n{chr(10).join(lines)}\n```"
-    await interaction.followup.send(embed=em)
+    description = f"```\n{chr(10).join(lines)}\n```"
+    if len(description) <= 4096:
+        em.description = description
+        await interaction.followup.send(embed=em)
+    else:
+        content = "\n".join(b.get("name", "?").title() for b in brawlers)
+        await interaction.followup.send(embed=em, file=discord.File(io.BytesIO(content.encode()), filename="brawlers.txt"))
 
 
 @bot.tree.command(name="brawlerinfo", description="Star powers, gadgets and ID for a specific brawler.")
@@ -1044,7 +1080,7 @@ async def rankings_players_cmd(
     code = country.upper() if country.lower() != "global" else "global"
     async with aiohttp.ClientSession() as s:
         try:
-            data = await bs_get(s, f"/rankings/{code}/players")
+            data = await bs_get(s, f"/rankings/{quote(code, safe='')}/players")
         except BSError as e:
             await interaction.followup.send(embed=_err(f"API {e.status}: {e.message}"))
             return
@@ -1070,7 +1106,7 @@ async def rankings_clubs_cmd(
     code = country.upper() if country.lower() != "global" else "global"
     async with aiohttp.ClientSession() as s:
         try:
-            data = await bs_get(s, f"/rankings/{code}/clubs")
+            data = await bs_get(s, f"/rankings/{quote(code, safe='')}/clubs")
         except BSError as e:
             await interaction.followup.send(embed=_err(f"API {e.status}: {e.message}"))
             return
@@ -1118,7 +1154,7 @@ async def rankings_brawler_cmd(
         brawler_name = match["name"].title()
 
         try:
-            data = await bs_get(s, f"/rankings/{code}/brawlers/{brawler_id}")
+            data = await bs_get(s, f"/rankings/{quote(code, safe='')}/brawlers/{brawler_id}")
         except BSError as e:
             await interaction.followup.send(embed=_err(f"API {e.status}: {e.message}"))
             return
@@ -1143,7 +1179,7 @@ async def powerplay_seasons_cmd(
     code = country.upper() if country.lower() != "global" else "global"
     async with aiohttp.ClientSession() as s:
         try:
-            data = await bs_get(s, f"/rankings/{code}/powerplay/seasons")
+            data = await bs_get(s, f"/rankings/{quote(code, safe='')}/powerplay/seasons")
         except BSError as e:
             await interaction.followup.send(embed=_err(f"API {e.status}: {e.message}"))
             return
@@ -1173,12 +1209,12 @@ async def powerplay_seasons_cmd(
 async def powerplay_season_cmd(
     interaction: discord.Interaction, season_id: int, country: str = "global"
 ) -> None:
-    await log_interaction(interaction, "powerplay_seasons")
+    await log_interaction(interaction, "powerplay_season")
     await interaction.response.defer()
     code = country.upper() if country.lower() != "global" else "global"
     async with aiohttp.ClientSession() as s:
         try:
-            data = await bs_get(s, f"/rankings/{code}/powerplay/seasons/{season_id}")
+            data = await bs_get(s, f"/rankings/{quote(code, safe='')}/powerplay/seasons/{season_id}")
         except BSError as e:
             await interaction.followup.send(embed=_err(f"API {e.status}: {e.message}"))
             return
@@ -1400,7 +1436,7 @@ async def trophygraph_cmd(
         em = _embed("No Ranked Battles Found", color=0xF57C00)
         em.description = (
             f"Only **{ranked_count}** ladder battle(s) in the last 25 games "
-            f"(need at least 2 with trophy changes).\n\n"
+            f"(need at least 1 with a trophy change).\n\n"
             f"Friendly, special event, and Power League battles are excluded.\n\n"
             f"Current trophies: **{current_trophies:,}** <:trophy:1497229732448829580>"
         )
@@ -1409,12 +1445,12 @@ async def trophygraph_cmd(
 
     ranked_count = len(history) - 1
 
-    loop = asyncio.get_running_loop()
-    buf  = await loop.run_in_executor(
-        None,
-        build_trophy_graph,
-        bs_tag, player_name, history, current_trophies, best_trophies, ranked_count,
-    )
+    # Matplotlib is not thread-safe; serialize renders without blocking the event loop.
+    async with _graph_lock:
+        buf = await asyncio.to_thread(
+            build_trophy_graph,
+            bs_tag, player_name, history, current_trophies, best_trophies, ranked_count,
+        )
 
     delta_val = history[-1] - history[0]
     sign      = "+" if delta_val >= 0 else ""
