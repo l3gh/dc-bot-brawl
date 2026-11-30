@@ -11,6 +11,7 @@ import discord
 
 import account
 import bot
+import clubs
 import discovery
 import logger
 import player_store
@@ -30,6 +31,22 @@ def interaction_mock():
     interaction.response.defer = AsyncMock()
     interaction.edit_original_response = AsyncMock()
     return interaction
+
+
+def card_text(view):
+    container = view.to_components()[0]
+    assert container["type"] == discord.ComponentType.container.value
+    return "\n".join(
+        item["content"] for item in container["components"] if item["type"] == 10
+    )
+
+
+def button(view, label):
+    return next(
+        item
+        for item in view.walk_children()
+        if isinstance(item, discord.ui.Button) and item.label == label
+    )
 
 
 class StorageTests(unittest.IsolatedAsyncioTestCase):
@@ -77,7 +94,7 @@ class HelperTests(unittest.TestCase):
         ]
         self.assertEqual(battlelog_to_trophy_history(battles, 105), [100, 97, 105])
         self.assertEqual(battlelog_to_trophy_history([{"battle": {}}], 100), [])
-        data = build_trophy_graph("PPQ9", "Player", [100, 97, 105], 105, 200, 2)
+        data = build_trophy_graph([100, 97, 105])
         self.assertTrue(data.read().startswith(b"\x89PNG\r\n\x1a\n"))
 
     def test_commands_serialize(self):
@@ -90,7 +107,10 @@ class HelperTests(unittest.TestCase):
             {"link", "profile", "events", "trophygraph", "help", "restart"}
             <= commands.keys()
         )
-        self.assertNotIn("powerplay_seasons", commands)
+        self.assertEqual(len(commands), 18)
+        self.assertTrue(
+            {"stats", "top", "clubmembers", "powerplay_seasons"}.isdisjoint(commands)
+        )
         self.assertTrue(commands["brawlerinfo"]["options"][0]["autocomplete"])
 
 
@@ -162,20 +182,42 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         )
         call = interaction.followup.send.await_args.kwargs
         view = call["view"]
-        self.assertTrue(view.previous.disabled)
-        self.assertFalse(view.next_page.disabled)
+        self.assertTrue(button(view, "Previous").disabled)
+        self.assertFalse(button(view, "Next").disabled)
         other = interaction_mock()
         other.user.id = 456
         self.assertFalse(await view.interaction_check(other))
         other.response.send_message.assert_awaited_once()
         self.assertTrue(await view.interaction_check(interaction))
-        await view.move(interaction, 1)
-        self.assertEqual(
-            interaction.edit_original_response.await_args.kwargs["embed"].description,
-            "10\n11\n12",
+        await button(view, "Next").callback(interaction)
+        await button(view, "Next").callback(interaction)
+        interaction.edit_original_response.assert_awaited_with(view=view)
+        self.assertIn("13–13 of 13", card_text(view))
+        self.assertTrue(button(view, "Next").disabled)
+        self.assertFalse(button(view, "Previous").disabled)
+
+    async def test_sort_resets_pagination_and_expiry_disables_controls(self):
+        interaction = interaction_mock()
+        view = presentation.PagedCard(
+            123, "Rows", {"Trophies": ["A"] * 7, "Name": ["B"]}
         )
-        self.assertTrue(view.next_page.disabled)
-        self.assertFalse(view.previous.disabled)
+        await view.send(interaction)
+        await button(view, "Next").callback(interaction)
+        select = next(
+            item for item in view.walk_children() if isinstance(item, discord.ui.Select)
+        )
+        with patch.object(discord.ui.Select, "values", ["Name"]):
+            await select.callback(interaction)
+        self.assertEqual(view.index, 0)
+        self.assertEqual(view.group, "Name")
+        self.assertIn("\nB\n", card_text(view))
+        view.message.edit = AsyncMock()
+        await view.on_timeout()
+        view.message.edit.assert_awaited_once_with(view=view)
+        select = next(
+            item for item in view.walk_children() if isinstance(item, discord.ui.Select)
+        )
+        self.assertTrue(select.disabled)
 
     async def test_events_use_live_and_upcoming_labels(self):
         interaction = interaction_mock()
@@ -195,11 +237,12 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(discovery, "datetime", wraps=datetime) as clock:
             clock.now.return_value = datetime(2026, 11, 30, tzinfo=timezone.utc)
             await discovery.events_cmd.callback(interaction)
-        description = interaction.followup.send.await_args.kwargs["embed"].description
-        self.assertTrue(description.startswith("**Live**"))
-        self.assertIn("Ends <t:", description)
-        self.assertIn("Starts <t:", description)
-        self.assertNotIn("Expired", description)
+        view = interaction.followup.send.await_args.kwargs["view"]
+        self.assertIn("**Live**", card_text(view))
+        self.assertIn("Ends <t:", card_text(view))
+        self.assertNotIn("**Up**", card_text(view))
+        self.assertNotIn("Expired", str(view.groups))
+        self.assertIn("Starts <t:", view.groups["Upcoming"][0])
 
     async def test_autocomplete_prefers_prefix_and_empty_search_does_not_match_first(
         self,
@@ -220,9 +263,53 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         interaction.client.brawl.get.return_value = {"name": "Player", "trophies": 1234}
         await players.profile_cmd.callback(interaction, tag="#PPQ9")
         interaction.client.brawl.get.assert_awaited_once_with("/players/%23PPQ9")
+        view = interaction.followup.send.await_args.kwargs["view"]
+        self.assertIn("### 1,234 trophies", card_text(view))
+        await button(view, "Brawlers").callback(interaction)
+        roster = interaction.followup.send.await_args.kwargs
+        self.assertTrue(roster["ephemeral"])
+        self.assertIn("Peak trophies", roster["view"].groups)
+        interaction.client.brawl.get.assert_awaited_once_with("/players/%23PPQ9")
+        interaction.client.brawl.get.return_value = {"items": []}
+        await button(view, "Recent battles").callback(interaction)
+        self.assertTrue(interaction.followup.send.await_args.kwargs["ephemeral"])
+        interaction.client.brawl.get.assert_awaited_with("/players/%23PPQ9/battlelog")
+
+    async def test_club_roster_uses_the_members_in_the_club_response(self):
+        interaction = interaction_mock()
+        interaction.client.brawl.get.return_value = {
+            "name": "Club",
+            "members": [
+                {"name": "Zed", "role": "president", "trophies": 30},
+                {"name": "Amy", "role": "member", "trophies": 50},
+            ],
+        }
+        await clubs.club_cmd.callback(interaction, tag="C:#PPQ9")
+        card = interaction.followup.send.await_args.kwargs["view"]
+        self.assertIn("**2 members**", card_text(card))
+        await button(card, "Members").callback(interaction)
+        reply = interaction.followup.send.await_args.kwargs
+        self.assertTrue(reply["ephemeral"])
+        self.assertIn("Amy", reply["view"].groups["Trophies"][0])
+        self.assertIn("Zed", reply["view"].groups["Role"][0])
+        interaction.client.brawl.get.assert_awaited_once_with("/clubs/%23PPQ9")
+
+    async def test_trophy_chart_serializes_as_attachment_media(self):
+        interaction = interaction_mock()
+
+        async def get(path):
+            if path.endswith("/battlelog"):
+                return {"items": [{"battle": {"trophyChange": 10}}]}
+            return {"name": "Player", "trophies": 1234}
+
+        interaction.client.brawl.get.side_effect = get
+        await players.trophygraph_cmd.callback(interaction, tag="#PPQ9")
+        payload = interaction.followup.send.await_args.kwargs
+        self.assertEqual(payload["file"].filename, "trophy_graph.png")
+        components = payload["view"].to_components()[0]["components"]
+        gallery = next(item for item in components if item["type"] == 12)
         self.assertEqual(
-            interaction.followup.send.await_args.kwargs["embed"].fields[0].value,
-            "1,234",
+            gallery["items"][0]["media"]["url"], "attachment://trophy_graph.png"
         )
 
     async def test_audit_logging_is_optional_and_nonblocking(self):

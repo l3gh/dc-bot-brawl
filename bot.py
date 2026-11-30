@@ -18,7 +18,7 @@ import players
 from brawl_api import BrawlAPI, BSError, InvalidLookup
 from logger import log_interaction
 from player_store import db_init
-from presentation import _embed, _err
+from presentation import Card, _err
 
 log = logging.getLogger(__name__)
 
@@ -104,44 +104,38 @@ class BrawlBot(commands.Bot):
     name="help", description="See what the bot can look up and how to link a tag."
 )
 async def help_cmd(interaction: discord.Interaction) -> None:
-    embed = _embed(
-        "BrawlBot commands",
-        "Save your in-game tag with `/link` to run lookups without retyping it.",
+    card = Card("BrawlBot")
+    card.layout(
+        discord.ui.TextDisplay(
+            "Save your player tag with `/link` to look up your own account without typing it again."
+        ),
+        discord.ui.Separator(),
+        discord.ui.TextDisplay(
+            "**Players**\n`/profile` opens stats, brawlers and recent battles. "
+            "Use `/compare` for a head-to-head or `/trophygraph` for recent trophy changes."
+        ),
+        discord.ui.TextDisplay(
+            "**Clubs and maps**\n`/club` includes the member roster. "
+            "`/events` switches between live and upcoming maps."
+        ),
+        discord.ui.TextDisplay(
+            "**Discovery**\nUse `/brawlerlist` or `/brawlerinfo` for the catalog. "
+            "Search `/rankings` in Discord for player, club and brawler rankings."
+        ),
+        discord.ui.TextDisplay(
+            "-# Unofficial fan bot. BrawlBot is not endorsed by Supercell."
+        ),
+        discord.ui.ActionRow(
+            discord.ui.Button(
+                label="Supercell Fan Kit", url="https://fankit.supercell.com/"
+            ),
+            discord.ui.Button(
+                label="Fan Content Policy",
+                url="https://supercell.com/en/fan-content-policy/",
+            ),
+        ),
     )
-    embed.add_field(
-        name="Players",
-        value="`/profile` · `/stats` · `/battlelog` · `/compare` · `/trophygraph`",
-        inline=False,
-    )
-    embed.add_field(
-        name="Brawlers",
-        value="`/brawlers` · `/top` · `/brawlerlist` · `/brawlerinfo`",
-        inline=False,
-    )
-    embed.add_field(
-        name="Clubs and rankings",
-        value="`/club` · `/clubmembers` · `/rankings_players` · `/rankings_clubs` · `/rankings_brawler`",
-        inline=False,
-    )
-    embed.add_field(
-        name="Maps and links",
-        value="`/events` · `/whoami` · `/tagof` · `/unlink`",
-        inline=False,
-    )
-    embed.set_footer(text="BrawlBot is unofficial and is not endorsed by Supercell.")
-    links = discord.ui.View()
-    links.add_item(
-        discord.ui.Button(
-            label="Supercell Fan Kit", url="https://fankit.supercell.com/"
-        )
-    )
-    links.add_item(
-        discord.ui.Button(
-            label="Fan Content Policy",
-            url="https://supercell.com/en/fan-content-policy/",
-        )
-    )
-    await interaction.response.send_message(embed=embed, view=links, ephemeral=True)
+    await interaction.response.send_message(view=card, ephemeral=True)
 
 
 @app_commands.command(
