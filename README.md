@@ -8,12 +8,15 @@ BrawlBot brings Brawl Stars profiles, clubs, rankings and the map rotation into 
 | `/compare` | Compare two players' trophies and wins. |
 | `/club` | A club card with a **Members** button. Use `C:#TAG` for a direct club lookup. |
 | `/rankings` | Global player standings by default. Choose a club ranking, a country, or a specific brawler. |
+| `/rankedgraph` | Recorded Ranked Elo for a tracked player. Uses your linked tag and the latest tracked season by default. |
 | `/events` | Live and upcoming maps, with local start and end times. |
 | `/link`, `/unlink` | Save or remove your default player tag. |
 | `/help` | Command guide. |
 | `/restart` | Restart the process. Restricted to the Discord application owner. |
 
 The person who runs a command can use its controls for three minutes. The **Brawlers**, **Recent battles**, **Trophy chart**, and **Members** buttons open private replies so the original card stays visible in the channel.
+
+`/rankedgraph` reads saved snapshots from the [l3gh.com Ranked tracker](https://l3gh.com/tools/ranked/). A snapshot can capture the combined Elo change from several matches.
 
 ## Setup
 

@@ -14,9 +14,7 @@ from presentation import (
     parse_time,
     resolve_tag,
 )
-from trophy_chart import battlelog_to_trophy_history, build_trophy_graph
-
-_graph_lock = asyncio.Lock()
+from trophy_chart import battlelog_to_trophy_history, build_trophy_graph, graph_lock
 
 
 RESULT_ICON: dict[str, str] = {
@@ -147,7 +145,7 @@ class ProfileCard(Card):
             return
 
         battle_count = len(history) - 1
-        async with _graph_lock:
+        async with graph_lock:
             buf = await asyncio.to_thread(build_trophy_graph, history)
         delta = history[-1] - history[0]
         card.layout(

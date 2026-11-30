@@ -15,6 +15,7 @@ import account
 import clubs
 import discovery
 import players
+import ranked
 from brawl_api import BrawlAPI, BSError, InvalidLookup
 from logger import log_interaction
 from player_store import db_init
@@ -41,6 +42,7 @@ class BrawlBot(commands.Bot):
             *players.COMMANDS,
             *clubs.COMMANDS,
             *discovery.COMMANDS,
+            ranked.rankedgraph_cmd,
             help_cmd,
             restart_cmd,
         ):
@@ -113,6 +115,9 @@ async def help_cmd(interaction: discord.Interaction) -> None:
         discord.ui.TextDisplay(
             "**Players**\n`/profile` opens stats, brawlers, recent battles and a trophy chart. "
             "Look up another player by tag or Discord user, or use `/compare` for a head-to-head."
+        ),
+        discord.ui.TextDisplay(
+            "`/rankedgraph` charts saved Ranked Elo for a tracked player by season."
         ),
         discord.ui.TextDisplay(
             "**Clubs and maps**\n`/club` includes the member roster. "
