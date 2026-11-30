@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import aiohttp
 import discord
@@ -17,6 +17,7 @@ import logger
 import player_store
 import players
 import presentation
+import ranked
 from brawl_api import BrawlAPI, BSError, InvalidLookup, _enc, validate_tag
 from trophy_chart import battlelog_to_trophy_history, build_trophy_graph
 
@@ -113,6 +114,7 @@ class HelperTests(unittest.TestCase):
                 "club",
                 "events",
                 "rankings",
+                "rankedgraph",
                 "help",
                 "restart",
             },
@@ -122,6 +124,13 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(
             [choice["name"] for choice in options["board"]["choices"]],
             ["Players", "Clubs"],
+        )
+        self.assertEqual(
+            [
+                (option["name"], option["required"])
+                for option in commands["rankedgraph"]["options"]
+            ],
+            [("user", False), ("tag", False), ("season", False)],
         )
 
 
@@ -362,6 +371,70 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             gallery["items"][0]["media"]["url"], "attachment://trophy_graph.png"
         )
+
+    async def test_rankedgraph_uses_linked_tag_and_attaches_latest_season_chart(self):
+        interaction = interaction_mock()
+        session = interaction.client.session
+        responses = [
+            {"tag": "PPQ9", "name": "Player", "seasons": [50, 51]},
+            {
+                "season": 51, "rank": "Mythic II",
+                "points": [[1796035200000, 5340], [1796035500000, 5300]],
+            },
+        ]
+        context = session.get.return_value
+        response = context.__aenter__.return_value
+        response.status = 200
+        response.json.side_effect = responses
+
+        with patch.object(presentation, "db_get", return_value="PPQ9") as lookup:
+            await ranked.rankedgraph_cmd.callback(interaction)
+
+        lookup.assert_called_once_with(123)
+        interaction.response.defer.assert_awaited_once()
+        expected_urls = [
+            f"{ranked.TRACKER_URL}/api/brawl-ranked/{file}"
+            for file in ("PPQ9.json", "PPQ9-51.json")
+        ]
+        self.assertEqual(
+            session.get.call_args_list,
+            [call(url, allow_redirects=False) for url in expected_urls],
+        )
+        reply = interaction.followup.send.await_args.kwargs
+        self.assertEqual(reply["file"].filename, "ranked_graph.png")
+        self.assertTrue(reply["file"].fp.read().startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertIn("-40 Elo across 2 snapshots", card_text(reply["view"]))
+        self.assertEqual(
+            button(reply["view"], "Open web tracker").url,
+            f"{ranked.TRACKER_URL}/tools/ranked/?tag=PPQ9",
+        )
+        gallery = next(
+            item for item in reply["view"].to_components()[0]["components"] if item["type"] == 12
+        )
+        self.assertEqual(gallery["items"][0]["media"]["url"], "attachment://ranked_graph.png")
+        interaction.client.brawl.get.assert_not_awaited()
+
+    async def test_rankedgraph_missing_tag_is_a_friendly_error(self):
+        interaction = interaction_mock()
+        response = interaction.client.session.get.return_value.__aenter__.return_value
+        response.status = 404
+        with self.assertRaisesRegex(InvalidLookup, "no saved Ranked Elo"):
+            await ranked.rankedgraph_cmd.callback(interaction, tag="#PPQ9")
+        response.json.assert_not_awaited()
+        interaction.followup.send.assert_not_awaited()
+
+    async def test_rankedgraph_requested_season_has_single_point(self):
+        interaction = interaction_mock()
+        read = AsyncMock(side_effect=[
+            {"tag": "PPQ9", "name": "Player", "seasons": [51, 50]},
+            {"season": 50, "rank": "", "points": [[1796035200000, 0]]},
+        ])
+        with patch.object(ranked, "tracker_json", read):
+            await ranked.rankedgraph_cmd.callback(interaction, tag="#PPQ9", season=50)
+        read.assert_awaited_with(interaction.client.session, "PPQ9-50.json")
+        text = card_text(interaction.followup.send.await_args.kwargs["view"])
+        self.assertIn("**0 Elo**", text)
+        self.assertIn("First snapshot", text)
 
     async def test_audit_logging_is_optional_and_nonblocking(self):
         interaction = interaction_mock()

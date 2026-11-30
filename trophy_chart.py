@@ -1,9 +1,13 @@
 """Render approximate trophy history from recent battles."""
 
+import asyncio
 import io
 
 from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator, StrMethodFormatter
+
+# Matplotlib font and rendering state is shared across chart commands.
+graph_lock = asyncio.Lock()
 
 
 def battlelog_to_trophy_history(
