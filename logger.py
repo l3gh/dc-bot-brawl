@@ -1,4 +1,5 @@
 """Optional, best-effort command audit logging."""
+
 import asyncio
 import logging
 import os
@@ -19,7 +20,9 @@ async def send_log(embed: dict) -> None:
     try:
         timeout = aiohttp.ClientTimeout(total=5)
         async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.post(WEBHOOK_URL, json={"username": "Genie Log System", "embeds": [embed]}) as response:
+            async with session.post(
+                WEBHOOK_URL, json={"username": "BrawlBot", "embeds": [embed]}
+            ) as response:
                 response.raise_for_status()
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
         # Never log the URL: Discord webhook URLs contain credentials.
@@ -37,11 +40,21 @@ async def log_interaction(interaction: discord.Interaction, command_name: str) -
     """Queue logging without delaying the interaction acknowledgement."""
     user = interaction.user
     guild = interaction.guild
-    _schedule({
-        "title": f"/{command_name}",
-        "color": 16448246,
-        "fields": [
-            {"name": "User", "value": f"{user.display_name} ({user})"[:1024], "inline": False},
-            {"name": "Location", "value": f"{guild.name} ({guild.id})"[:1024] if guild else "DM", "inline": False},
-        ],
-    })
+    _schedule(
+        {
+            "title": f"/{command_name}",
+            "color": 16448246,
+            "fields": [
+                {
+                    "name": "User",
+                    "value": f"{user.display_name} ({user})"[:1024],
+                    "inline": False,
+                },
+                {
+                    "name": "Location",
+                    "value": f"{guild.name} ({guild.id})"[:1024] if guild else "DM",
+                    "inline": False,
+                },
+            ],
+        }
+    )
