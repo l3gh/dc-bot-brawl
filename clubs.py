@@ -3,12 +3,12 @@ from discord import app_commands
 
 from brawl_api import BrawlAPI, InvalidLookup, _enc, _norm, validate_tag
 from presentation import (
-    BS_GOLD,
-    _embed,
+    BS_MINT,
+    Card,
+    PagedCard,
     display_name,
     mode_name,
     resolve_tag,
-    send_pages,
 )
 
 ROLE_ORDER: dict[str, int] = {
@@ -53,71 +53,58 @@ async def club_cmd(
     club_tag = await _resolve_club_tag(interaction, api, user, tag)
     club = await api.get(f"/clubs/{_enc(club_tag)}")
 
-    em = _embed(
-        f"🛡️ {club.get('name', '?')}", desc=club.get("description", ""), color=BS_GOLD
-    )
-    em.add_field(name="Tag", value=f"#{club_tag}", inline=True)
-    em.add_field(name="🏆 Trophies", value=f"{club.get('trophies', 0):,}", inline=True)
-    em.add_field(
-        name="👥 Members", value=str(len(club.get("members", []))), inline=True
-    )
-    em.add_field(name="📋 Type", value=club.get("type", "?").capitalize(), inline=True)
-    em.add_field(
-        name="🔒 Min Trophies",
-        value=f"{club.get('requiredTrophies', 0):,}",
-        inline=True,
-    )
-    await interaction.followup.send(embed=em)
+    await ClubCard(interaction.user.id, club, club_tag).send(interaction)
 
 
-@app_commands.command(
-    name="clubmembers",
-    description="List members of a player's club. Prefix tag with 'C:' for a direct club lookup.",
-)
-@app_commands.describe(
-    user="Discord user (uses their linked tag)",
-    tag="Player tag, or C:<club_tag>",
-    sort="Sort by",
-)
-@app_commands.choices(
-    sort=[
-        app_commands.Choice(name="Trophies (default)", value="trophies"),
-        app_commands.Choice(name="Role", value="role"),
-        app_commands.Choice(name="Name", value="name"),
-    ]
-)
-async def clubmembers_cmd(
-    interaction: discord.Interaction,
-    user: discord.User | None = None,
-    tag: str | None = None,
-    sort: str = "trophies",
-) -> None:
-    await interaction.response.defer()
-    api = interaction.client.brawl
-    club_tag = await _resolve_club_tag(interaction, api, user, tag)
-    club = await api.get(f"/clubs/{_enc(club_tag)}")
-    members = list(club.get("members") or [])
-    if sort == "role":
-        members.sort(key=lambda m: ROLE_ORDER.get(m.get("role", "member"), 9))
-    elif sort == "name":
-        members.sort(key=lambda m: m.get("name", "").lower())
-    else:
-        members.sort(key=lambda m: m.get("trophies", 0), reverse=True)
-
-    lines = []
-    for member in members:
-        role = member.get("role", "member")
-        name = display_name(member.get("name", "?"))
-        tag = member.get("tag", "?")
-        lines.append(
-            f"**{name}** · {member.get('trophies', 0):,} 🏆 · {mode_name(role)} · `{tag}`"
+class ClubCard(Card):
+    def __init__(self, owner_id: int, club: dict, tag: str) -> None:
+        super().__init__(club.get("name") or tag, color=BS_MINT, owner_id=owner_id)
+        self.tag = tag
+        self.members = club.get("members") or []
+        members_button = discord.ui.Button(
+            label="Members", style=discord.ButtonStyle.primary
         )
-    await send_pages(
-        interaction, f"{club.get('name', '?')} · Members", lines, color=BS_GOLD
-    )
+        members_button.callback = self.open_members
+        content = [discord.ui.Separator()]
+        if club.get("description"):
+            content.append(
+                discord.ui.TextDisplay(display_name(club["description"])[:1500])
+            )
+        content.extend(
+            (
+                discord.ui.TextDisplay(f"### {club.get('trophies', 0):,} trophies"),
+                discord.ui.TextDisplay(
+                    f"**{len(self.members)} members** · {mode_name(club.get('type') or 'Unknown')}\n"
+                    f"-# Requires {club.get('requiredTrophies', 0):,} trophies"
+                ),
+                discord.ui.ActionRow(members_button),
+            )
+        )
+        self.layout(*content, subtitle=f"Club · `#{tag}`")
+
+    async def open_members(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        groups = {}
+        for label, key in (
+            ("Trophies", lambda member: -member.get("trophies", 0)),
+            ("Role", lambda member: ROLE_ORDER.get(member.get("role", "member"), 9)),
+            ("Name", lambda member: member.get("name", "").casefold()),
+        ):
+            groups[label] = [
+                f"**{display_name(member.get('name') or 'Unknown')}** · {member.get('trophies', 0):,} trophies\n"
+                f"-# {mode_name(member.get('role') or 'Member')} · `{member.get('tag', '?')}`"
+                for member in sorted(self.members, key=key)
+            ]
+        card = PagedCard(
+            interaction.user.id,
+            self.title,
+            groups,
+            subtitle=f"Members · `#{self.tag}`",
+            color=BS_MINT,
+            empty="No members found.",
+            select_label="Sort members",
+        )
+        await card.send(interaction, ephemeral=True)
 
 
-COMMANDS = (
-    club_cmd,
-    clubmembers_cmd,
-)
+COMMANDS = (club_cmd,)

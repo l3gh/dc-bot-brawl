@@ -4,8 +4,8 @@ import discord
 from discord import app_commands
 
 from brawl_api import _enc, validate_tag
-from player_store import db_delete, db_get, db_set
-from presentation import BS_BLUE, _embed, _err
+from player_store import db_delete, db_set
+from presentation import BS_MINT, Card, _err, display_name
 
 
 @app_commands.command(
@@ -18,11 +18,14 @@ async def link_cmd(interaction: discord.Interaction, tag: str) -> None:
     clean = validate_tag(tag)
     p = await api.get(f"/players/{_enc(clean)}")
     await asyncio.to_thread(db_set, interaction.user.id, clean)
-    em = _embed("Tag Linked", color=0x2E7D32)
-    em.add_field(name="Tag", value=f"#{clean}", inline=True)
-    em.add_field(name="Name", value=p.get("name", "?"), inline=True)
-    em.add_field(name="Trophies", value=f"{p.get('trophies', 0):,} 🏆 ", inline=True)
-    await interaction.followup.send(embed=em, ephemeral=True)
+    card = Card("Player linked", color=BS_MINT)
+    name = display_name(p.get("name") or clean)
+    card.layout(
+        discord.ui.TextDisplay(
+            f"**{name}** · `#{clean}`\n-# {p.get('trophies', 0):,} trophies"
+        )
+    )
+    await card.send(interaction, ephemeral=True)
 
 
 @app_commands.command(name="unlink", description="Remove your linked Brawl Stars tag.")
@@ -33,52 +36,9 @@ async def unlink_cmd(interaction: discord.Interaction) -> None:
             embed=_err("You don't have a linked tag."), ephemeral=True
         )
         return
-    await interaction.followup.send(
-        embed=discord.Embed(description="Tag unlinked.", color=0x2E7D32),
-        ephemeral=True,
-    )
+    card = Card("Player unlinked", color=BS_MINT)
+    card.layout()
+    await card.send(interaction, ephemeral=True)
 
 
-@app_commands.command(
-    name="whoami", description="Show your currently linked Brawl Stars tag."
-)
-async def whoami_cmd(interaction: discord.Interaction) -> None:
-    await interaction.response.defer(ephemeral=True)
-    tag = await asyncio.to_thread(db_get, interaction.user.id)
-    if not tag:
-        await interaction.followup.send(
-            embed=_err("No tag linked. Use `/link <tag>`."), ephemeral=True
-        )
-        return
-    await interaction.followup.send(
-        embed=discord.Embed(description=f"Your linked tag: **#{tag}**", color=BS_BLUE),
-        ephemeral=True,
-    )
-
-
-@app_commands.command(
-    name="tagof",
-    description="See which Brawl Stars tag another Discord user has linked.",
-)
-@app_commands.describe(user="The Discord user to look up")
-async def tagof_cmd(interaction: discord.Interaction, user: discord.User) -> None:
-    await interaction.response.defer()
-    tag = await asyncio.to_thread(db_get, user.id)
-    if not tag:
-        await interaction.followup.send(
-            embed=_err(f"{user.mention} hasn't linked a tag."), ephemeral=True
-        )
-        return
-    await interaction.followup.send(
-        embed=discord.Embed(
-            description=f"{user.mention}'s linked tag: **#{tag}**", color=BS_BLUE
-        )
-    )
-
-
-COMMANDS = (
-    link_cmd,
-    unlink_cmd,
-    whoami_cmd,
-    tagof_cmd,
-)
+COMMANDS = (link_cmd, unlink_cmd)
