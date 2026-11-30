@@ -1,6 +1,7 @@
 import asyncio
 import re
 from datetime import datetime, timezone
+from typing import Literal
 
 import discord
 from discord import app_commands
@@ -9,7 +10,6 @@ from brawl_api import BSError, InvalidLookup
 from presentation import (
     BS_GOLD,
     BS_MINT,
-    Card,
     PagedCard,
     _items,
     display_name,
@@ -90,48 +90,41 @@ async def find_brawler(interaction: discord.Interaction, name: str) -> dict:
         return matches[0]
     if matches:
         raise InvalidLookup("Several brawlers match. Pick a name from the suggestions.")
-    raise InvalidLookup(
-        "Brawler not found. Pick a name from the suggestions or use `/brawlerlist`."
-    )
+    raise InvalidLookup("Brawler not found. Pick a name from the suggestions.")
 
 
 @app_commands.command(
-    name="brawlerlist", description="Browse the full Brawl Stars brawler catalog."
+    name="rankings",
+    description="Browse player, club or brawler trophy rankings.",
 )
-async def brawlerlist_cmd(interaction: discord.Interaction) -> None:
-    await interaction.response.defer()
-    catalog = await interaction.client.brawl.brawlers()
-    names = sorted(display_name(item["name"]) for item in catalog)
-    await send_pages(interaction, "Brawler catalog", names)
-
-
-@app_commands.command(
-    name="brawlerinfo", description="Look up a brawler's gadgets and star powers."
+@app_commands.describe(
+    board="Players or clubs (default: players)",
+    country="Two-letter country code or global",
+    brawler="Filter player rankings to a specific brawler",
 )
-@app_commands.autocomplete(name=autocomplete_brawler)
-async def brawlerinfo_cmd(interaction: discord.Interaction, name: str) -> None:
-    await interaction.response.defer()
-    brawler = await find_brawler(interaction, name)
-    card = Card(brawler["name"])
-    sections = []
-    for key, label in (("gadgets", "Gadgets"), ("starPowers", "Star powers")):
-        values = brawler.get(key) or []
-        names = "\n".join(f"• {display_name(item['name'])}" for item in values)
-        sections.append(
-            discord.ui.TextDisplay(f"**{label}**\n{names or 'None listed'}")
-        )
-    card.layout(discord.ui.Separator(), *sections)
-    await card.send(interaction)
-
-
-async def show_rankings(
-    interaction: discord.Interaction, country: str, category: str, label: str
+@app_commands.autocomplete(brawler=autocomplete_brawler)
+async def rankings_cmd(
+    interaction: discord.Interaction,
+    board: Literal["Players", "Clubs"] = "Players",
+    country: str = "global",
+    brawler: str | None = None,
 ) -> None:
+    await interaction.response.defer()
     region = country.strip().upper()
     if region == "GLOBAL":
         region = "global"
     elif not re.fullmatch(r"[A-Z]{2}", region):
         raise InvalidLookup("Use `global` or a two-letter country code such as `US`.")
+    if brawler is not None:
+        if board == "Clubs":
+            raise InvalidLookup("Choose Players to rank a specific brawler.")
+        match = await find_brawler(interaction, brawler)
+        category = f"brawlers/{match['id']}"
+        title = f"{match['name']} rankings"
+    elif board == "Clubs":
+        category, title = "clubs", "Club rankings"
+    else:
+        category, title = "players", "Player rankings"
     entries = _items(
         await interaction.client.brawl.get(f"/rankings/{region}/{category}?limit=100")
     )
@@ -142,57 +135,11 @@ async def show_rankings(
     ]
     await send_pages(
         interaction,
-        label,
+        title,
         lines,
         subtitle=region.title() if region == "global" else region,
         color=BS_GOLD,
     )
 
 
-@app_commands.command(
-    name="rankings_players",
-    description="Browse the top players globally or by country.",
-)
-@app_commands.describe(country="Two-letter country code or global")
-async def rankings_players_cmd(
-    interaction: discord.Interaction, country: str = "global"
-) -> None:
-    await interaction.response.defer()
-    await show_rankings(interaction, country, "players", "Player rankings")
-
-
-@app_commands.command(
-    name="rankings_clubs", description="Browse the top clubs globally or by country."
-)
-@app_commands.describe(country="Two-letter country code or global")
-async def rankings_clubs_cmd(
-    interaction: discord.Interaction, country: str = "global"
-) -> None:
-    await interaction.response.defer()
-    await show_rankings(interaction, country, "clubs", "Club rankings")
-
-
-@app_commands.command(
-    name="rankings_brawler",
-    description="Browse the top players for a specific brawler.",
-)
-@app_commands.describe(country="Two-letter country code or global")
-@app_commands.autocomplete(brawler=autocomplete_brawler)
-async def rankings_brawler_cmd(
-    interaction: discord.Interaction, brawler: str, country: str = "global"
-) -> None:
-    await interaction.response.defer()
-    match = await find_brawler(interaction, brawler)
-    await show_rankings(
-        interaction, country, f"brawlers/{match['id']}", f"{match['name']} rankings"
-    )
-
-
-COMMANDS = (
-    events_cmd,
-    brawlerlist_cmd,
-    brawlerinfo_cmd,
-    rankings_players_cmd,
-    rankings_clubs_cmd,
-    rankings_brawler_cmd,
-)
+COMMANDS = (events_cmd, rankings_cmd)

@@ -107,20 +107,20 @@ async def help_cmd(interaction: discord.Interaction) -> None:
     card = Card("BrawlBot")
     card.layout(
         discord.ui.TextDisplay(
-            "Save your player tag with `/link` to look up your own account without typing it again."
+            "Save your player tag with `/link` so `/profile` opens your card. Use `/unlink` to remove it."
         ),
         discord.ui.Separator(),
         discord.ui.TextDisplay(
-            "**Players**\n`/profile` opens stats, brawlers and recent battles. "
-            "Use `/compare` for a head-to-head or `/trophygraph` for recent trophy changes."
+            "**Players**\n`/profile` opens stats, brawlers, recent battles and a trophy chart. "
+            "Look up another player by tag or Discord user, or use `/compare` for a head-to-head."
         ),
         discord.ui.TextDisplay(
             "**Clubs and maps**\n`/club` includes the member roster. "
             "`/events` switches between live and upcoming maps."
         ),
         discord.ui.TextDisplay(
-            "**Discovery**\nUse `/brawlerlist` or `/brawlerinfo` for the catalog. "
-            "Search `/rankings` in Discord for player, club and brawler rankings."
+            "**Rankings**\n`/rankings` starts with global player standings. Choose Clubs, "
+            "enter a country, or pick a brawler to narrow the results."
         ),
         discord.ui.TextDisplay(
             "-# Unofficial fan bot. BrawlBot is not endorsed by Supercell."

@@ -103,15 +103,26 @@ class HelperTests(unittest.TestCase):
             command.name: command.to_dict(instance.tree)
             for command in instance.tree.get_commands()
         }
-        self.assertTrue(
-            {"link", "profile", "events", "trophygraph", "help", "restart"}
-            <= commands.keys()
+        self.assertEqual(
+            set(commands),
+            {
+                "link",
+                "unlink",
+                "profile",
+                "compare",
+                "club",
+                "events",
+                "rankings",
+                "help",
+                "restart",
+            },
         )
-        self.assertEqual(len(commands), 18)
-        self.assertTrue(
-            {"stats", "top", "clubmembers", "powerplay_seasons"}.isdisjoint(commands)
+        options = {option["name"]: option for option in commands["rankings"]["options"]}
+        self.assertTrue(options["brawler"]["autocomplete"])
+        self.assertEqual(
+            [choice["name"] for choice in options["board"]["choices"]],
+            ["Players", "Clubs"],
         )
-        self.assertTrue(commands["brawlerinfo"]["options"][0]["autocomplete"])
 
 
 class APITests(unittest.IsolatedAsyncioTestCase):
@@ -258,6 +269,43 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(InvalidLookup):
             await discovery.find_brawler(interaction, "  ")
 
+    async def test_rankings_selects_player_club_and_brawler_boards(self):
+        for options, path, heading in (
+            ({}, "/rankings/global/players?limit=100", "Player rankings"),
+            (
+                {"board": "Clubs", "country": " us "},
+                "/rankings/US/clubs?limit=100",
+                "Club rankings",
+            ),
+            (
+                {"brawler": "shelly"},
+                "/rankings/global/brawlers/16000000?limit=100",
+                "Shelly rankings",
+            ),
+        ):
+            with self.subTest(options=options):
+                interaction = interaction_mock()
+                interaction.client.brawl.brawlers.return_value = [
+                    {"name": "Shelly", "id": 16000000}
+                ]
+                interaction.client.brawl.get.return_value = {
+                    "items": [{"name": "Entry", "trophies": 23}]
+                }
+                await discovery.rankings_cmd.callback(interaction, **options)
+                interaction.client.brawl.get.assert_awaited_once_with(path)
+                card = interaction.followup.send.await_args.kwargs["view"]
+                self.assertIn(heading, card_text(card))
+                self.assertIn("23 trophies", card_text(card))
+
+    async def test_club_rankings_rejects_brawler_option_without_fetching(self):
+        interaction = interaction_mock()
+        with self.assertRaisesRegex(InvalidLookup, "Choose Players"):
+            await discovery.rankings_cmd.callback(
+                interaction, board="Clubs", brawler="Shelly"
+            )
+        interaction.client.brawl.get.assert_not_awaited()
+        interaction.client.brawl.brawlers.assert_not_awaited()
+
     async def test_profile_uses_explicit_tag(self):
         interaction = interaction_mock()
         interaction.client.brawl.get.return_value = {"name": "Player", "trophies": 1234}
@@ -303,8 +351,11 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
             return {"name": "Player", "trophies": 1234}
 
         interaction.client.brawl.get.side_effect = get
-        await players.trophygraph_cmd.callback(interaction, tag="#PPQ9")
+        await players.profile_cmd.callback(interaction, tag="#PPQ9")
+        profile = interaction.followup.send.await_args.kwargs["view"]
+        await button(profile, "Trophy chart").callback(interaction)
         payload = interaction.followup.send.await_args.kwargs
+        self.assertTrue(payload["ephemeral"])
         self.assertEqual(payload["file"].filename, "trophy_graph.png")
         components = payload["view"].to_components()[0]["components"]
         gallery = next(item for item in components if item["type"] == 12)

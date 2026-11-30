@@ -13,7 +13,6 @@ from presentation import (
     mode_name,
     parse_time,
     resolve_tag,
-    send_pages,
 )
 from trophy_chart import battlelog_to_trophy_history, build_trophy_graph
 
@@ -36,12 +35,10 @@ ROSTER_SORTS = {
 }
 
 
-def roster_card(
-    owner_id: int, player: dict, tag: str, sort: str = "trophies"
-) -> PagedCard:
+def roster_card(owner_id: int, player: dict, tag: str) -> PagedCard:
     brawlers = player.get("brawlers") or []
     groups = {}
-    for label, key in sorted(ROSTER_SORTS.items(), key=lambda item: item[1] != sort):
+    for label, key in ROSTER_SORTS.items():
         if key == "name":
             ordered = sorted(
                 brawlers, key=lambda brawler: brawler.get("name", "").casefold()
@@ -89,6 +86,8 @@ class ProfileCard(Card):
         roster.callback = self.open_roster
         battles = discord.ui.Button(label="Recent battles")
         battles.callback = self.open_battles
+        chart = discord.ui.Button(label="Trophy chart")
+        chart.callback = self.open_chart
         self.layout(
             discord.ui.Separator(),
             discord.ui.TextDisplay(
@@ -98,7 +97,7 @@ class ProfileCard(Card):
             discord.ui.TextDisplay(
                 f"**{len(brawlers):,}** brawlers unlocked · **{max_power:,}** at power 11"
             ),
-            discord.ui.ActionRow(roster, battles),
+            discord.ui.ActionRow(roster, battles, chart),
             subtitle=subtitle,
         )
 
@@ -122,10 +121,57 @@ class ProfileCard(Card):
         )
         await card.send(interaction, ephemeral=True)
 
+    async def open_chart(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        api = interaction.client.brawl
+        player, log_data = await asyncio.gather(
+            api.get(f"/players/{_enc(self.tag)}"),
+            api.get(f"/players/{_enc(self.tag)}/battlelog"),
+        )
+
+        current_trophies = player.get("trophies", 0)
+        player_name = player.get("name") or self.title
+        battles = _items(log_data)
+
+        history = battlelog_to_trophy_history(battles, current_trophies)
+
+        card = Card(player_name, color=BS_GOLD)
+        if len(history) < 2:
+            card.layout(
+                discord.ui.TextDisplay(
+                    f"**{current_trophies:,} trophies**\nThe recent battle log has no reported trophy changes."
+                ),
+                subtitle=f"Trophy chart · `#{self.tag}`",
+            )
+            await card.send(interaction, ephemeral=True)
+            return
+
+        battle_count = len(history) - 1
+        async with _graph_lock:
+            buf = await asyncio.to_thread(build_trophy_graph, history)
+        delta = history[-1] - history[0]
+        card.layout(
+            discord.ui.TextDisplay(
+                f"**{current_trophies:,} trophies now**\n-# {delta:+,} across {battle_count} battles with reported changes"
+            ),
+            discord.ui.MediaGallery(
+                discord.MediaGalleryItem(
+                    "attachment://trophy_graph.png",
+                    description="Estimated trophies by battle",
+                )
+            ),
+            subtitle=f"Trophy chart · `#{self.tag}` · Estimated from recent battles",
+        )
+        await card.send(
+            interaction,
+            ephemeral=True,
+            file=discord.File(buf, filename="trophy_graph.png"),
+        )
+
 
 @app_commands.command(
     name="profile",
-    description="See a player's trophies, wins, brawlers and recent battles.",
+    description="See a player's stats, brawlers, battles and recent trophy chart.",
 )
 @app_commands.describe(
     user="Discord user with a linked tag", tag="Brawl Stars player tag"
@@ -209,68 +255,6 @@ def battle_rows(battles: list[dict], bs_tag: str) -> list[str]:
     return lines
 
 
-@app_commands.command(name="battlelog", description="Recent battle log for a player.")
-@app_commands.describe(
-    user="Discord user (uses their linked tag)",
-    tag="Explicit player tag",
-    count="Battles to show (1–25, default 15)",
-)
-async def battlelog_cmd(
-    interaction: discord.Interaction,
-    user: discord.User | None = None,
-    tag: str | None = None,
-    count: app_commands.Range[int, 1, 25] = 15,
-) -> None:
-    await interaction.response.defer()
-    api = interaction.client.brawl
-    bs_tag = await resolve_tag(interaction, user, tag)
-
-    log_data, p = await asyncio.gather(
-        api.get(f"/players/{_enc(bs_tag)}/battlelog"),
-        api.get(f"/players/{_enc(bs_tag)}"),
-    )
-
-    await send_pages(
-        interaction,
-        p.get("name") or bs_tag,
-        battle_rows(_items(log_data)[:count], bs_tag),
-        subtitle=f"Recent battles · `#{bs_tag}`",
-        empty="No recent battles found.",
-    )
-
-
-@app_commands.command(
-    name="brawlers", description="List all brawlers owned by a player."
-)
-@app_commands.describe(
-    user="Discord user (uses their linked tag)",
-    tag="Explicit player tag",
-    sort="Sort field",
-)
-@app_commands.choices(
-    sort=[
-        app_commands.Choice(name="Trophies", value="trophies"),
-        app_commands.Choice(name="Best trophies", value="highestTrophies"),
-        app_commands.Choice(name="Power level", value="power"),
-        app_commands.Choice(name="Rank", value="rank"),
-        app_commands.Choice(name="Name", value="name"),
-    ]
-)
-async def brawlers_cmd(
-    interaction: discord.Interaction,
-    user: discord.User | None = None,
-    tag: str | None = None,
-    sort: str = "trophies",
-) -> None:
-    await interaction.response.defer()
-    api = interaction.client.brawl
-    bs_tag = await resolve_tag(interaction, user, tag)
-
-    p = await api.get(f"/players/{_enc(bs_tag)}")
-
-    await roster_card(interaction.user.id, p, bs_tag, sort).send(interaction)
-
-
 @app_commands.command(
     name="compare", description="Compare two Brawl Stars players side by side."
 )
@@ -337,69 +321,4 @@ async def compare_cmd(
     await card.send(interaction)
 
 
-@app_commands.command(
-    name="trophygraph",
-    description="Estimate trophy progress from the recent battle log.",
-)
-@app_commands.describe(
-    user="Discord user (uses their linked tag)",
-    tag="Explicit Brawl Stars player tag",
-)
-async def trophygraph_cmd(
-    interaction: discord.Interaction,
-    user: discord.User | None = None,
-    tag: str | None = None,
-) -> None:
-    await interaction.response.defer()
-    api = interaction.client.brawl
-
-    bs_tag = await resolve_tag(interaction, user, tag)
-
-    p, log_data = await asyncio.gather(
-        api.get(f"/players/{_enc(bs_tag)}"),
-        api.get(f"/players/{_enc(bs_tag)}/battlelog"),
-    )
-
-    current_trophies = p.get("trophies", 0)
-    player_name = p.get("name", bs_tag)
-    battles = _items(log_data)
-
-    history = battlelog_to_trophy_history(battles, current_trophies)
-
-    card = Card(player_name, color=BS_GOLD)
-    if len(history) < 2:
-        card.layout(
-            discord.ui.TextDisplay(
-                f"**{current_trophies:,} trophies**\nThe recent battle log has no reported trophy changes."
-            ),
-            subtitle=f"Trophy chart · `#{bs_tag}`",
-        )
-        await card.send(interaction)
-        return
-
-    battle_count = len(history) - 1
-    async with _graph_lock:
-        buf = await asyncio.to_thread(build_trophy_graph, history)
-    delta = history[-1] - history[0]
-    card.layout(
-        discord.ui.TextDisplay(
-            f"**{current_trophies:,} trophies now**\n-# {delta:+,} across {battle_count} battles with reported changes"
-        ),
-        discord.ui.MediaGallery(
-            discord.MediaGalleryItem(
-                "attachment://trophy_graph.png",
-                description="Estimated trophies by battle",
-            )
-        ),
-        subtitle=f"Trophy chart · `#{bs_tag}` · Estimated from recent battles",
-    )
-    await card.send(interaction, file=discord.File(buf, filename="trophy_graph.png"))
-
-
-COMMANDS = (
-    profile_cmd,
-    battlelog_cmd,
-    brawlers_cmd,
-    compare_cmd,
-    trophygraph_cmd,
-)
+COMMANDS = (profile_cmd, compare_cmd)

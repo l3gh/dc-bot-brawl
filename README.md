@@ -4,18 +4,16 @@ BrawlBot brings Brawl Stars profiles, clubs, rankings and the map rotation into 
 
 | Command | What you get |
 | --- | --- |
-| `/profile`, `/compare` | A player card with trophies and wins, or a head-to-head comparison. Open **Brawlers** or **Recent battles** from the player card. |
-| `/battlelog`, `/trophygraph` | Recent matches and an estimated trophy chart based on changes reported in the battle log. |
-| `/brawlers` | A player's roster, with sorting by current or peak trophies, power, tier, or name. |
-| `/brawlerlist`, `/brawlerinfo` | The full brawler catalog and individual gadget and star power lists. |
+| `/profile` | Trophies, wins and player tag. Buttons open a sortable brawler roster, recent battles, and a trophy chart estimated from those battles. Supply a tag or select a Discord user to look up someone else. |
+| `/compare` | Compare two players' trophies and wins. |
 | `/club` | A club card with a **Members** button. Use `C:#TAG` for a direct club lookup. |
-| `/rankings_players`, `/rankings_clubs`, `/rankings_brawler` | Browse up to 100 entries for a country or the global ranking. |
+| `/rankings` | Global player standings by default. Choose a club ranking, a country, or a specific brawler. |
 | `/events` | Live and upcoming maps, with local start and end times. |
-| `/link`, `/unlink`, `/whoami`, `/tagof` | Save, remove or look up a linked player tag. |
+| `/link`, `/unlink` | Save or remove your default player tag. |
 | `/help` | Command guide. |
 | `/restart` | Restart the process. Restricted to the Discord application owner. |
 
-The person who runs a command can use its controls for three minutes. The **Brawlers**, **Recent battles**, and **Members** buttons open private views, so browsing leaves the original card visible in the channel.
+The person who runs a command can use its controls for three minutes. The **Brawlers**, **Recent battles**, **Trophy chart**, and **Members** buttons open private replies so the original card stays visible in the channel.
 
 ## Setup
 
