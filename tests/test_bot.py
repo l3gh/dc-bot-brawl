@@ -379,7 +379,14 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
             {"tag": "PPQ9", "name": "Player", "seasons": [50, 51]},
             {
                 "season": 51, "rank": "Mythic II",
-                "points": [[1796035200000, 5340], [1796035500000, 5300]],
+                "points": [
+                    [1796035200000, 5340],
+                    [1796035500000, 5340],
+                    [1796121900000, 5300],
+                    [1796122200000, 5340],
+                    [1796122500000, 5280],
+                    [1796122800000, 5280],
+                ],
             },
         ]
         context = session.get.return_value
@@ -387,10 +394,14 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         response.status = 200
         response.json.side_effect = responses
 
-        with patch.object(presentation, "db_get", return_value="PPQ9") as lookup:
+        with (
+            patch.object(presentation, "db_get", return_value="PPQ9") as lookup,
+            patch.object(ranked, "build_ranked_graph", wraps=ranked.build_ranked_graph) as graph,
+        ):
             await ranked.rankedgraph_cmd.callback(interaction)
 
         lookup.assert_called_once_with(123)
+        graph.assert_called_once_with([5340, 5300, 5340, 5280])
         interaction.response.defer.assert_awaited_once()
         expected_urls = [
             f"{ranked.TRACKER_URL}/api/brawl-ranked/{file}"
@@ -403,7 +414,8 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         reply = interaction.followup.send.await_args.kwargs
         self.assertEqual(reply["file"].filename, "ranked_graph.png")
         self.assertTrue(reply["file"].fp.read().startswith(b"\x89PNG\r\n\x1a\n"))
-        self.assertIn("-40 Elo across 2 snapshots", card_text(reply["view"]))
+        self.assertIn("-60 Elo across 6 snapshots", card_text(reply["view"]))
+        self.assertIn("Last checked <t:1796122800:f>", card_text(reply["view"]))
         self.assertEqual(
             button(reply["view"], "Open web tracker").url,
             f"{ranked.TRACKER_URL}/tools/ranked/?tag=PPQ9",

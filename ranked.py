@@ -2,12 +2,14 @@
 
 import asyncio
 import io
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
+from itertools import groupby, pairwise
 
 import aiohttp
 import discord
 from discord import app_commands
-from matplotlib.dates import AutoDateLocator, ConciseDateFormatter
+from matplotlib import patheffects
+from matplotlib.collections import LineCollection
 from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator, StrMethodFormatter
 
@@ -18,7 +20,7 @@ from trophy_chart import graph_lock
 
 TRACKER_URL = "https://l3gh.com"
 TRACKER_UNAVAILABLE = "The Ranked Elo tracker is unavailable. Try again shortly."
-SNAPSHOT_GAP = timedelta(minutes=15)
+MAX_DELTA_LABELS = 12
 
 
 async def tracker_json(session: aiohttp.ClientSession, file: str) -> dict | None:
@@ -65,43 +67,59 @@ def read_snapshots(data: dict, season: int) -> tuple[list[datetime], list[int]]:
     return times, scores
 
 
-def build_ranked_graph(times: list[datetime], scores: list[int]) -> io.BytesIO:
+def build_ranked_graph(scores: list[int]) -> io.BytesIO:
     background = "#171925"
     muted = "#C0C4D8"
-    mint = "#5AD8A6"
-    figure = Figure(figsize=(8, 3.4), dpi=150, facecolor=background, layout="constrained")
+    mint = "#65E2AE"
+    coral = "#FF9A9E"
+    figure = Figure(figsize=(6.4, 3.2), dpi=180, facecolor=background, layout="constrained")
     axis = figure.subplots()
     axis.set_facecolor(background)
 
-    # Leave a break when the tracker missed several polls.
-    plotted_times = [times[0]]
-    plotted_scores = [scores[0]]
-    for index, (time, score) in enumerate(zip(times[1:], scores[1:]), 1):
-        if time - times[index - 1] > SNAPSHOT_GAP:
-            plotted_times.append(time)
-            plotted_scores.append(float("nan"))
-        plotted_times.append(time)
-        plotted_scores.append(score)
-    axis.plot(plotted_times, plotted_scores, color=mint, linewidth=2, marker=".", markersize=3)
-    axis.scatter([times[-1]], [scores[-1]], color=mint, s=36, zorder=4)
+    count = len(scores)
+    updates = range(1, count + 1)
+    deltas = [current - previous for previous, current in pairwise(scores)]
+    colors = [mint if delta > 0 else coral for delta in deltas]
+    min_elo, max_elo = min(scores), max(scores)
+    padding = max(25, (max_elo - min_elo) * 0.17)
+    lower, upper = min_elo - padding, max_elo + padding
 
-    spread = max(scores) - min(scores)
-    padding = max(25, spread * 0.15)
-    axis.set_ylim(max(0, min(scores) - padding), max(scores) + padding)
-    if len(times) == 1:
-        window = timedelta(minutes=5)
-        axis.set_xlim(times[0] - window, times[0] + window)
+    axis.scatter(
+        1, scores[0], color=background if deltas else mint, edgecolors=mint,
+        s=30, linewidths=1, zorder=3,
+    )
+    if deltas:
+        segments = list(pairwise(zip(updates, scores)))
+        axis.add_collection(LineCollection(segments, colors=colors, linewidths=1.7))
+        dot_size = max(4, min(28, 280 / count))
+        axis.scatter(
+            updates[1:], scores[1:], c=colors, s=[dot_size] * (count - 2) + [38],
+            edgecolors=background, linewidths=0.5, zorder=3,
+        )
+
+    # Leave room for the line and markers when a season has many updates.
+    if len(deltas) <= MAX_DELTA_LABELS:
+        for update, score, delta, color in zip(updates[1:], scores[1:], deltas, colors):
+            axis.annotate(
+                f"{delta:+,}".replace("-", "−"), (update, score),
+                xytext=(0, 7 if delta > 0 else -7), textcoords="offset points",
+                ha="center", va="bottom" if delta > 0 else "top",
+                fontsize=12, color=color,
+                path_effects=[patheffects.withStroke(linewidth=2.5, foreground=background)],
+            )
+        axis.set_xticks(updates)
     else:
-        axis.margins(x=0.04)
-    locator = AutoDateLocator(tz=timezone.utc, minticks=3, maxticks=7)
-    axis.xaxis.set_major_locator(locator)
-    axis.xaxis.set_major_formatter(ConciseDateFormatter(locator, tz=timezone.utc))
-    axis.xaxis.get_offset_text().set_color(muted)
-    axis.yaxis.set_major_locator(MaxNLocator(nbins=4, integer=True))
+        ticks = MaxNLocator(nbins=7, integer=True).tick_values(1, count)
+        axis.set_xticks([tick for tick in ticks if 1 <= tick <= count])
+    x_padding = max(0.45, (count - 1) * 0.035)
+    axis.set_xlim(1 - x_padding, count + x_padding)
+    axis.set_yticks(MaxNLocator(nbins=4, integer=True).tick_values(max(0, lower), upper))
+    axis.set_ylim(lower, upper)
+    axis.xaxis.set_major_formatter(StrMethodFormatter("{x:,.0f}"))
     axis.yaxis.set_major_formatter(StrMethodFormatter("{x:,.0f}"))
-    axis.set_title("Ranked Elo over time", loc="left", color="#F2F3FA", fontsize=13, pad=12)
-    axis.set_xlabel("Snapshot time (UTC)", color=muted, fontsize=9, labelpad=8)
-    axis.tick_params(colors=muted, labelsize=9, length=0, pad=7)
+    axis.set_title("Elo", loc="left", color=muted, fontsize=12, pad=6)
+    axis.set_xlabel("Recorded Elo update", color=muted, fontsize=12, labelpad=6)
+    axis.tick_params(colors=muted, labelsize=11, length=0, pad=5)
     axis.set_axisbelow(True)
     axis.yaxis.grid(True, color="#34374A", linewidth=0.8)
     for spine in axis.spines.values():
@@ -153,8 +171,9 @@ async def rankedgraph_cmd(
     if not times:
         raise InvalidLookup(f"No saved Ranked Elo for `#{tag}` in season {season}.")
 
+    updates = [score for score, _ in groupby(scores)]
     async with graph_lock:
-        output = await asyncio.to_thread(build_ranked_graph, times, scores)
+        output = await asyncio.to_thread(build_ranked_graph, updates)
 
     name = profile.get("name")
     rank = data.get("rank")
@@ -170,7 +189,8 @@ async def rankedgraph_cmd(
         ),
         discord.ui.MediaGallery(
             discord.MediaGalleryItem(
-                "attachment://ranked_graph.png", description="Recorded Ranked Elo by time"
+                "attachment://ranked_graph.png",
+                description="Ranked Elo gains and drops by recorded update",
             )
         ),
         discord.ui.ActionRow(

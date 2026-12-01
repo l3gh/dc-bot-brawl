@@ -16,7 +16,7 @@ BrawlBot brings Brawl Stars profiles, clubs, rankings and the map rotation into 
 
 The person who runs a command can use its controls for three minutes. The **Brawlers**, **Recent battles**, **Trophy chart**, and **Members** buttons open private replies so the original card stays visible in the channel.
 
-`/rankedgraph` reads saved snapshots from the [l3gh.com Ranked tracker](https://l3gh.com/tools/ranked/). A snapshot can capture the combined Elo change from several matches.
+`/rankedgraph` reads saved snapshots from the [l3gh.com Ranked tracker](https://l3gh.com/tools/ranked/). The chart starts at the first saved Elo, then spaces each recorded change evenly. Gains are mint and drops are coral. One change can cover several matches.
 
 ## Setup
 
