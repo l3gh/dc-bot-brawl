@@ -24,6 +24,7 @@ from presentation import Card, _err
 log = logging.getLogger(__name__)
 
 NORMAL_ACTIVITY = discord.Game("BrawlBot")
+RESTARTED_ACTIVITY = discord.CustomActivity("Restarted")
 RESTARTING_SECONDS = 4
 RESTARTED_SECONDS = 5
 
@@ -35,12 +36,12 @@ class BrawlBot(commands.Bot):
             intents=discord.Intents.none(),
             allowed_mentions=discord.AllowedMentions.none(),
             help_command=None,
-            activity=discord.CustomActivity("Restarted"),
+            activity=RESTARTED_ACTIVITY,
         )
         self.api_key = api_key
         self.test_guild_id = test_guild_id
         self.session: aiohttp.ClientSession | None = None
-        self.restart_requested = False
+        self.restart_interaction_id: int | None = None
         self.startup_presence_started = False
         for command in (
             *account.COMMANDS,
@@ -55,6 +56,7 @@ class BrawlBot(commands.Bot):
         self.tree.on_error = self.command_error
 
     async def setup_hook(self) -> None:
+        log.info("Discord authentication completed")
         await asyncio.to_thread(db_init)
         self.session = aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=8),
@@ -76,18 +78,23 @@ class BrawlBot(commands.Bot):
 
     async def on_ready(self) -> None:
         log.info("Connected to Discord as %s", self.user)
-        if self.startup_presence_started:
+        if self.startup_presence_started or self.restart_interaction_id is not None:
             return
         self.startup_presence_started = True
+        await self.change_presence(activity=RESTARTED_ACTIVITY)
+        log.info("Published Discord activity: Restarted")
         await asyncio.sleep(RESTARTED_SECONDS)
-        if not self.restart_requested:
+        if self.restart_interaction_id is None:
             self.activity = NORMAL_ACTIVITY
             await self.change_presence(activity=NORMAL_ACTIVITY)
+            log.info("Published Discord activity: Playing BrawlBot")
 
     async def on_app_command_completion(
         self, interaction: discord.Interaction, command: app_commands.Command
     ) -> None:
         await log_interaction(interaction, command.qualified_name)
+        if command is restart_cmd and interaction.id == self.restart_interaction_id:
+            await self.close()
 
     async def command_error(
         self, interaction: discord.Interaction, error: app_commands.AppCommandError
@@ -165,24 +172,24 @@ async def restart_cmd(interaction: discord.Interaction) -> None:
             "Only the bot owner can restart it.", ephemeral=True
         )
         return
-    if bot.restart_requested:
+    if bot.restart_interaction_id is not None:
         await interaction.response.send_message(
             "The bot is already restarting.", ephemeral=True
         )
         return
-    bot.restart_requested = True
+    bot.restart_interaction_id = interaction.id
     try:
         await interaction.response.send_message("Restarting the bot.", ephemeral=True)
     except (discord.HTTPException, OSError):
-        bot.restart_requested = False
+        bot.restart_interaction_id = None
         raise
     try:
         await bot.change_presence(activity=discord.CustomActivity("Restarting…"))
     except (discord.DiscordException, OSError):
         log.warning("Could not publish the restarting activity", exc_info=True)
     else:
+        log.info("Published Discord activity: Restarting…")
         await asyncio.sleep(RESTARTING_SECONDS)
-    await bot.close()
 
 
 def main() -> None:
@@ -200,9 +207,9 @@ def main() -> None:
     if guild and (not guild.isdecimal() or int(guild) <= 0):
         raise SystemExit("DISCORD_TEST_GUILD_ID must be a Discord server ID.")
     bot = BrawlBot(key, int(guild) if guild else None)
-    bot.run(token)
-    if bot.restart_requested:
-        os.execv(sys.executable, [sys.executable, *sys.argv])
+    bot.run(token, root_logger=True)
+    if bot.restart_interaction_id is not None:
+        os.execv(sys.executable, sys.orig_argv)
 
 
 if __name__ == "__main__":

@@ -168,26 +168,34 @@ class APITests(unittest.IsolatedAsyncioTestCase):
 class DiscordTests(unittest.IsolatedAsyncioTestCase):
     async def test_restart_is_owner_only(self):
         interaction = interaction_mock()
-        interaction.client.restart_requested = False
-        interaction.client.is_owner = AsyncMock(return_value=False)
-        interaction.client.change_presence = AsyncMock()
-        interaction.client.close = AsyncMock()
+        interaction.id = 1
+        instance = interaction.client = bot.BrawlBot("test")
+        instance.is_owner = AsyncMock(return_value=False)
+        instance.change_presence = AsyncMock()
+        instance.close = AsyncMock()
         await bot.restart_cmd.callback(interaction)
         self.assertTrue(
             interaction.response.send_message.await_args.kwargs["ephemeral"]
         )
-        interaction.client.close.assert_not_awaited()
-        interaction.client.change_presence.assert_not_awaited()
-        interaction.client.is_owner.return_value = True
+        instance.close.assert_not_awaited()
+        instance.change_presence.assert_not_awaited()
+        instance.is_owner.return_value = True
+        duplicate = interaction_mock()
+        duplicate.id = 2
+        duplicate.client = instance
         with patch.object(bot.asyncio, "sleep", new_callable=AsyncMock) as sleep:
             await bot.restart_cmd.callback(interaction)
-            await bot.restart_cmd.callback(interaction)
+            await bot.restart_cmd.callback(duplicate)
         sleep.assert_awaited_once_with(bot.RESTARTING_SECONDS)
-        presence = interaction.client.change_presence
+        presence = instance.change_presence
         presence.assert_awaited_once()
         self.assertEqual(presence.await_args.kwargs["activity"].state, "Restarting…")
-        self.assertTrue(interaction.client.restart_requested)
-        interaction.client.close.assert_awaited_once()
+        self.assertEqual(instance.restart_interaction_id, 1)
+        with patch.object(bot, "log_interaction", new_callable=AsyncMock):
+            await instance.on_app_command_completion(duplicate, bot.restart_cmd)
+            instance.close.assert_not_awaited()
+            await instance.on_app_command_completion(interaction, bot.restart_cmd)
+        instance.close.assert_awaited_once()
 
     async def test_startup_activity_returns_to_normal_once(self):
         instance = bot.BrawlBot("test")
@@ -199,7 +207,10 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
             await instance.on_ready()
             await instance.on_ready()
         sleep.assert_awaited_once_with(bot.RESTARTED_SECONDS)
-        presence.assert_awaited_once_with(activity=bot.NORMAL_ACTIVITY)
+        self.assertEqual(
+            presence.await_args_list,
+            [call(activity=bot.RESTARTED_ACTIVITY), call(activity=bot.NORMAL_ACTIVITY)],
+        )
         self.assertEqual(instance.activity.name, "BrawlBot")
 
     async def test_deferred_error_edits_original(self):
