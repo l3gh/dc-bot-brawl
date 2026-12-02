@@ -211,7 +211,8 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
             presence.await_args_list,
             [call(activity=bot.RESTARTED_ACTIVITY), call(activity=bot.NORMAL_ACTIVITY)],
         )
-        self.assertEqual(instance.activity.name, "BrawlBot")
+        self.assertIsInstance(instance.activity, discord.CustomActivity)
+        self.assertEqual(instance.activity.state, "BrawlBot")
 
     async def test_deferred_error_edits_original(self):
         interaction = interaction_mock()

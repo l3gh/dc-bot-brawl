@@ -23,7 +23,8 @@ from presentation import Card, _err
 
 log = logging.getLogger(__name__)
 
-NORMAL_ACTIVITY = discord.Game("BrawlBot")
+# Use the same activity type throughout so the normal status replaces the restart text.
+NORMAL_ACTIVITY = discord.CustomActivity("BrawlBot")
 RESTARTED_ACTIVITY = discord.CustomActivity("Restarted")
 RESTARTING_SECONDS = 4
 RESTARTED_SECONDS = 5
@@ -87,7 +88,7 @@ class BrawlBot(commands.Bot):
         if self.restart_interaction_id is None:
             self.activity = NORMAL_ACTIVITY
             await self.change_presence(activity=NORMAL_ACTIVITY)
-            log.info("Published Discord activity: Playing BrawlBot")
+            log.info("Published Discord activity: %s", NORMAL_ACTIVITY.state)
 
     async def on_app_command_completion(
         self, interaction: discord.Interaction, command: app_commands.Command
