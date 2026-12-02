@@ -31,7 +31,7 @@ class BrawlBot(commands.Bot):
             intents=discord.Intents.none(),
             allowed_mentions=discord.AllowedMentions.none(),
             help_command=None,
-            activity=discord.Game("BrawlBot · /help"),
+            activity=discord.Game("BrawlBot"),
         )
         self.api_key = api_key
         self.test_guild_id = test_guild_id
