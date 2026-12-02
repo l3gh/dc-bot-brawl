@@ -23,6 +23,10 @@ from presentation import Card, _err
 
 log = logging.getLogger(__name__)
 
+NORMAL_ACTIVITY = discord.Game("BrawlBot")
+RESTARTING_SECONDS = 4
+RESTARTED_SECONDS = 5
+
 
 class BrawlBot(commands.Bot):
     def __init__(self, api_key: str, test_guild_id: int | None = None) -> None:
@@ -31,12 +35,13 @@ class BrawlBot(commands.Bot):
             intents=discord.Intents.none(),
             allowed_mentions=discord.AllowedMentions.none(),
             help_command=None,
-            activity=discord.Game("BrawlBot"),
+            activity=discord.CustomActivity("Restarted"),
         )
         self.api_key = api_key
         self.test_guild_id = test_guild_id
         self.session: aiohttp.ClientSession | None = None
         self.restart_requested = False
+        self.startup_presence_started = False
         for command in (
             *account.COMMANDS,
             *players.COMMANDS,
@@ -71,6 +76,13 @@ class BrawlBot(commands.Bot):
 
     async def on_ready(self) -> None:
         log.info("Connected to Discord as %s", self.user)
+        if self.startup_presence_started:
+            return
+        self.startup_presence_started = True
+        await asyncio.sleep(RESTARTED_SECONDS)
+        if not self.restart_requested:
+            self.activity = NORMAL_ACTIVITY
+            await self.change_presence(activity=NORMAL_ACTIVITY)
 
     async def on_app_command_completion(
         self, interaction: discord.Interaction, command: app_commands.Command
@@ -161,9 +173,15 @@ async def restart_cmd(interaction: discord.Interaction) -> None:
     bot.restart_requested = True
     try:
         await interaction.response.send_message("Restarting the bot.", ephemeral=True)
-    except discord.HTTPException:
+    except (discord.HTTPException, OSError):
         bot.restart_requested = False
         raise
+    try:
+        await bot.change_presence(activity=discord.CustomActivity("Restarting…"))
+    except (discord.DiscordException, OSError):
+        log.warning("Could not publish the restarting activity", exc_info=True)
+    else:
+        await asyncio.sleep(RESTARTING_SECONDS)
     await bot.close()
 
 

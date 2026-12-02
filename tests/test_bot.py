@@ -170,17 +170,37 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         interaction = interaction_mock()
         interaction.client.restart_requested = False
         interaction.client.is_owner = AsyncMock(return_value=False)
+        interaction.client.change_presence = AsyncMock()
         interaction.client.close = AsyncMock()
         await bot.restart_cmd.callback(interaction)
         self.assertTrue(
             interaction.response.send_message.await_args.kwargs["ephemeral"]
         )
         interaction.client.close.assert_not_awaited()
+        interaction.client.change_presence.assert_not_awaited()
         interaction.client.is_owner.return_value = True
-        await bot.restart_cmd.callback(interaction)
-        await bot.restart_cmd.callback(interaction)
+        with patch.object(bot.asyncio, "sleep", new_callable=AsyncMock) as sleep:
+            await bot.restart_cmd.callback(interaction)
+            await bot.restart_cmd.callback(interaction)
+        sleep.assert_awaited_once_with(bot.RESTARTING_SECONDS)
+        presence = interaction.client.change_presence
+        presence.assert_awaited_once()
+        self.assertEqual(presence.await_args.kwargs["activity"].state, "Restarting…")
         self.assertTrue(interaction.client.restart_requested)
         interaction.client.close.assert_awaited_once()
+
+    async def test_startup_activity_returns_to_normal_once(self):
+        instance = bot.BrawlBot("test")
+        self.assertEqual(instance.activity.state, "Restarted")
+        with (
+            patch.object(bot.asyncio, "sleep", new_callable=AsyncMock) as sleep,
+            patch.object(instance, "change_presence", new_callable=AsyncMock) as presence,
+        ):
+            await instance.on_ready()
+            await instance.on_ready()
+        sleep.assert_awaited_once_with(bot.RESTARTED_SECONDS)
+        presence.assert_awaited_once_with(activity=bot.NORMAL_ACTIVITY)
+        self.assertEqual(instance.activity.name, "BrawlBot")
 
     async def test_deferred_error_edits_original(self):
         interaction = interaction_mock()
