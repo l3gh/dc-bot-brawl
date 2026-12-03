@@ -37,6 +37,35 @@ def _enc(tag: str) -> str:
     return quote(f"#{_norm(tag)}", safe="")
 
 
+def find_battle_player(battle: dict, tag: str) -> dict:
+    entries = list(battle.get("players") or [])
+    for team in battle.get("teams") or []:
+        if isinstance(team, list):
+            entries.extend(team)
+        elif isinstance(team, dict):
+            entries.extend(team.get("players") or [])
+
+    normalized_tag = _norm(tag)
+    return next(
+        (entry for entry in entries if _norm(entry.get("tag", "")) == normalized_tag),
+        {},
+    )
+
+
+def battle_trophy_change(battle: dict, player: dict) -> int | None:
+    for source in (battle, player):
+        change = source.get("trophyChange")
+        if isinstance(change, int):
+            return change
+
+    brawlers = player.get("brawlers")
+    if isinstance(brawlers, list) and brawlers:
+        changes = [brawler.get("trophyChange") for brawler in brawlers]
+        if all(isinstance(change, int) for change in changes):
+            return sum(changes)
+    return None
+
+
 class BrawlAPI:
     def __init__(self, session: aiohttp.ClientSession, key: str) -> None:
         self.session = session

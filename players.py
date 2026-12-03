@@ -3,7 +3,12 @@ import asyncio
 import discord
 from discord import app_commands
 
-from brawl_api import InvalidLookup, _enc, _norm
+from brawl_api import (
+    InvalidLookup,
+    _enc,
+    battle_trophy_change,
+    find_battle_player,
+)
 from presentation import (
     BS_GOLD,
     Card,
@@ -131,7 +136,7 @@ class ProfileCard(Card):
         player_name = player.get("name") or self.title
         battles = _items(log_data)
 
-        history = battlelog_to_trophy_history(battles, current_trophies)
+        history = battlelog_to_trophy_history(battles, current_trophies, tag=self.tag)
 
         card = Card(player_name, color=BS_GOLD)
         if len(history) < 2:
@@ -193,47 +198,19 @@ def battle_rows(battles: list[dict], bs_tag: str) -> list[str]:
         mode = event.get("mode") or battle.get("mode", "unknown")
         result = battle.get("result")
 
-        all_entries: list[dict] = []
-
-        players = battle.get("players") or []
-        teams = battle.get("teams") or []
-
-        all_entries.extend(players)
-
-        for team in teams:
-            if isinstance(team, list):
-                all_entries.extend(team)
-            elif isinstance(team, dict):
-                all_entries.extend(team.get("players", []))
+        player = find_battle_player(battle, bs_tag)
         rank = battle.get("rank")
-        tc = battle.get("trophyChange")
-        brawler = None
-        for entry in all_entries:
-            if _norm(entry.get("tag", "")) != _norm(bs_tag):
-                continue
-            if rank is None:
-                rank = entry.get("rank")
-            if tc is None:
-                tc = entry.get("trophyChange")
-            brawler_data = entry.get("brawler")
-            brawlers_data = entry.get("brawlers")  # duels only
+        if rank is None:
+            rank = player.get("rank")
+        tc = battle_trophy_change(battle, player)
 
-            if isinstance(brawler_data, dict):
-                brawler = brawler_data.get("name")
-                if tc is None:
-                    tc = entry.get("trophyChange")
-            elif isinstance(brawlers_data, list) and brawlers_data:
-                brawler = " / ".join(b.get("name", "?").title() for b in brawlers_data)
-                if tc is None:
-                    tc = (
-                        sum(b["trophyChange"] for b in brawlers_data)
-                        if all(
-                            isinstance(b.get("trophyChange"), int)
-                            for b in brawlers_data
-                        )
-                        else None
-                    )
-            break
+        brawler = None
+        brawler_data = player.get("brawler")
+        brawlers_data = player.get("brawlers")  # duels only
+        if isinstance(brawler_data, dict):
+            brawler = brawler_data.get("name")
+        elif isinstance(brawlers_data, list) and brawlers_data:
+            brawler = " / ".join(b.get("name", "?").title() for b in brawlers_data)
 
         label = display_name((brawler or "Unknown brawler").title())
         res_icon = (
@@ -241,7 +218,7 @@ def battle_rows(battles: list[dict], bs_tag: str) -> list[str]:
             if rank is not None
             else RESULT_ICON.get(result, "Result unavailable")
         )
-        tc_str = f" · **{tc:+d} trophies**" if isinstance(tc, int) else ""
+        tc_str = f" · **{tc:+d} trophies**" if tc is not None else ""
         mode_label = mode_name(mode)
         map_name = display_name(event.get("map") or "Map unavailable")
         played = parse_time(b.get("battleTime"))

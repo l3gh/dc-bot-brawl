@@ -100,6 +100,30 @@ class HelperTests(unittest.TestCase):
         data = build_trophy_graph([100, 97, 105])
         self.assertTrue(data.read().startswith(b"\x89PNG\r\n\x1a\n"))
 
+    def test_battle_rows_and_chart_agree_on_trophy_changes(self):
+        tag = "#PPQ9"
+        opponent = {"tag": "#QQQ9", "trophyChange": 99}
+        battles = [
+            {"battle": {"players": [opponent, {"tag": tag, "trophyChange": 8}]}},
+            {"battle": {"trophyChange": 0, "teams": [[{"tag": tag, "trophyChange": 6}]]}},
+            {"battle": {"teams": [{"players": [
+                {"tag": tag, "brawlers": [{"trophyChange": -2}, {"trophyChange": -1}]},
+            ]}]}},
+            {"battle": {"players": [
+                {"tag": tag, "brawlers": [{"trophyChange": 2}, {}]},
+            ]}},
+            {"battle": {"players": [opponent]}},
+        ]
+
+        rows = players.battle_rows(battles, "ppq9")
+        for row, label in zip(rows[:3], ("+8 trophies", "+0 trophies", "-3 trophies")):
+            self.assertIn(label, row)
+        for row in rows[3:]:
+            self.assertNotIn(" trophies", row)
+        self.assertEqual(
+            battlelog_to_trophy_history(battles, 105, "ppq9"), [100, 97, 97, 105]
+        )
+
     def test_ranked_graph_colors_rank_bands_and_marks_next_cutoff(self):
         with patch.object(ranked.Figure, "savefig", autospec=True) as save:
             ranked.build_ranked_graph([5340, 5181, 5716, 5660])
@@ -427,7 +451,9 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
 
         async def get(path):
             if path.endswith("/battlelog"):
-                return {"items": [{"battle": {"trophyChange": 10}}]}
+                return {"items": [{"battle": {"players": [
+                    {"tag": "#PPQ9", "trophyChange": 10},
+                ]}}]}
             return {"name": "Player", "trophies": 1234}
 
         interaction.client.brawl.get.side_effect = get
@@ -437,6 +463,7 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         payload = interaction.followup.send.await_args.kwargs
         self.assertTrue(payload["ephemeral"])
         self.assertEqual(payload["file"].filename, "trophy_graph.png")
+        self.assertIn("+10 across 1", card_text(payload["view"]))
         components = payload["view"].to_components()[0]["components"]
         gallery = next(item for item in components if item["type"] == 12)
         self.assertEqual(

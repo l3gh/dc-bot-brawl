@@ -6,6 +6,8 @@ import io
 from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator, StrMethodFormatter
 
+from brawl_api import battle_trophy_change, find_battle_player
+
 # Matplotlib font and rendering state is shared across chart commands.
 graph_lock = asyncio.Lock()
 
@@ -13,27 +15,21 @@ graph_lock = asyncio.Lock()
 def battlelog_to_trophy_history(
     battles: list[dict],
     current_trophies: int,
+    tag: str | None = None,
 ) -> list[int]:
-    """
-    Reconstruct trophy counts per ranked battle, ordered oldest → newest.
-    X-axis is battle index, not time — avoids distortion from uneven play sessions.
-    Returns a list of trophy counts (one per ranked battle + the "before" starting point).
-    """
-    ranked_tcs: list[int] = []
-    for b in battles:
-        tc = b.get("battle", {}).get("trophyChange")
-        if tc is None:
-            continue
-        ranked_tcs.append(int(tc))
-
-    if not ranked_tcs:
-        return []
-
+    """Reconstruct the starting total and the total after each reported change."""
     points: list[int] = []
     running = current_trophies
-    for tc in ranked_tcs:
-        points.append(running)
-        running -= tc
+    for entry in battles:
+        battle = entry.get("battle", {})
+        player = find_battle_player(battle, tag) if tag is not None else {}
+        change = battle_trophy_change(battle, player)
+        if change is not None:
+            points.append(running)
+            running -= change
+
+    if not points:
+        return []
 
     points.append(running)
     points.reverse()
