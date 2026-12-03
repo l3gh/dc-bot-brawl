@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock, MagicMock, call, patch
 
 import aiohttp
 import discord
+from matplotlib.collections import LineCollection
+from matplotlib.colors import to_hex
 
 import account
 import bot
@@ -97,6 +99,43 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(battlelog_to_trophy_history([{"battle": {}}], 100), [])
         data = build_trophy_graph([100, 97, 105])
         self.assertTrue(data.read().startswith(b"\x89PNG\r\n\x1a\n"))
+
+    def test_ranked_graph_colors_rank_bands_and_marks_next_cutoff(self):
+        with patch.object(ranked.Figure, "savefig", autospec=True) as save:
+            ranked.build_ranked_graph([5340, 5181, 5716, 5660])
+        axis = save.call_args.args[0].axes[0]
+
+        self.assertEqual(
+            [label.get_text() for label in axis.texts if " · " in label.get_text()],
+            ["Mythic II · 5,000", "Mythic III · 5,500", "Legendary I · 6,000"],
+        )
+        self.assertEqual(
+            [to_hex(band.get_facecolor()) for band in axis.patches],
+            ["#ed6bea", "#ed6bea", "#ff6458"],
+        )
+        self.assertEqual(
+            [(line.get_ydata()[0], line.get_linestyle()) for line in axis.lines],
+            [(5500, "-"), (6000, "--")],
+        )
+        self.assertLess(axis.get_ylim()[0], 5181)
+        self.assertGreater(axis.get_ylim()[1], 6000)
+        trace = next(item for item in axis.collections if isinstance(item, LineCollection))
+        self.assertEqual([to_hex(color) for color in trace.get_colors()], ["#ff9a9e", "#65e2ae", "#ff9a9e"])
+
+    def test_ranked_graph_labels_all_rank_groups_for_a_full_ladder(self):
+        with patch.object(ranked.Figure, "savefig", autospec=True) as save:
+            ranked.build_ranked_graph([0, 11250, 11650])
+        axis = save.call_args.args[0].axes[0]
+
+        self.assertEqual(
+            [label.get_text() for label in axis.texts if " · " in label.get_text()],
+            [
+                "Bronze · 0", "Silver · 750", "Gold · 1,500", "Diamond · 3,000",
+                "Mythic · 4,500", "Legendary · 6,000", "Masters · 8,250", "Pro · 11,250",
+            ],
+        )
+        self.assertEqual(len(axis.patches), 22)
+        self.assertTrue(all(line.get_linestyle() == "-" for line in axis.lines))
 
     def test_commands_serialize(self):
         instance = bot.BrawlBot("test")

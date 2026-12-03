@@ -4,11 +4,13 @@ import asyncio
 import io
 from datetime import datetime, timezone
 from itertools import groupby, pairwise
+from typing import NamedTuple
 
 import aiohttp
 import discord
 from discord import app_commands
 from matplotlib import patheffects
+from matplotlib.axes import Axes
 from matplotlib.collections import LineCollection
 from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator, StrMethodFormatter
@@ -21,6 +23,31 @@ from trophy_chart import graph_lock
 TRACKER_URL = "https://l3gh.com"
 TRACKER_UNAVAILABLE = "The Ranked Elo tracker is unavailable. Try again shortly."
 MAX_DELTA_LABELS = 12
+
+
+class _RankTier(NamedTuple):
+    name: str
+    group: str
+    cutoff: int
+    color: str
+    tint: float
+
+
+_RANK_GROUPS = (
+    ("Bronze", "#FFA24F", (0, 250, 500)),
+    ("Silver", "#9BB4EF", (750, 1000, 1250)),
+    ("Gold", "#FFD139", (1500, 2000, 2500)),
+    ("Diamond", "#52D6F1", (3000, 3500, 4000)),
+    ("Mythic", "#ED6BEA", (4500, 5000, 5500)),
+    ("Legendary", "#FF6458", (6000, 6750, 7500)),
+    ("Masters", "#9ADA49", (8250, 9250, 10250)),
+    ("Pro", "#D8D1C5", (11250,)),
+)
+_RANK_TIERS = tuple(
+    _RankTier(f"{group} {division}" if len(cutoffs) > 1 else group, group, cutoff, color, tint)
+    for group, color, cutoffs in _RANK_GROUPS
+    for cutoff, division, tint in zip(cutoffs, ("I", "II", "III"), (0.105, 0.175, 0.24))
+)
 
 
 async def tracker_json(session: aiohttp.ClientSession, file: str) -> dict | None:
@@ -67,6 +94,47 @@ def read_snapshots(data: dict, season: int) -> tuple[list[datetime], list[int]]:
     return times, scores
 
 
+def _draw_rank_bands(
+    axis: Axes, lower: float, upper: float, next_cutoff: int | None, label_color: str,
+) -> None:
+    visible = []
+    for index, tier in enumerate(_RANK_TIERS):
+        rank_ceiling = _RANK_TIERS[index + 1].cutoff if index + 1 < len(_RANK_TIERS) else upper
+        bottom, top = max(tier.cutoff, lower), min(rank_ceiling, upper)
+        if bottom >= top:
+            continue
+        visible.append((tier, bottom, top))
+        axis.axhspan(bottom, top, color=tier.color, alpha=tier.tint, linewidth=0, zorder=0)
+        if tier.cutoff >= lower:
+            goal = tier.cutoff == next_cutoff
+            axis.axhline(
+                tier.cutoff, color=tier.color, alpha=0.9 if goal else 0.45,
+                linewidth=1.2 if goal else 0.8, linestyle="--" if goal else "-", zorder=1,
+            )
+
+    if len(visible) > 8:
+        # Keep division lines on broad charts and give each rank one label.
+        group_cutoffs = {group: cutoffs[0] for group, _, cutoffs in _RANK_GROUPS}
+        labels = []
+        for group, bands in groupby(visible, key=lambda band: band[0].group):
+            spans = list(bands)
+            labels.append((group, group_cutoffs[group], spans[0][1], spans[-1][2]))
+    else:
+        labels = [(tier.name, tier.cutoff, bottom, top) for tier, bottom, top in visible]
+
+    min_label_gap = (upper - lower) * 0.055
+    previous_label = lower - min_label_gap
+    for name, cutoff, bottom, top in labels:
+        midpoint = (top + bottom) / 2
+        if midpoint - previous_label < min_label_gap:
+            continue
+        axis.text(
+            1.015, midpoint, f"{name} · {cutoff:,}",
+            transform=axis.get_yaxis_transform(), va="center", color=label_color, fontsize=10,
+        )
+        previous_label = midpoint
+
+
 def build_ranked_graph(scores: list[int]) -> io.BytesIO:
     background = "#171925"
     muted = "#C0C4D8"
@@ -81,8 +149,12 @@ def build_ranked_graph(scores: list[int]) -> io.BytesIO:
     deltas = [current - previous for previous, current in pairwise(scores)]
     colors = [mint if delta > 0 else coral for delta in deltas]
     min_elo, max_elo = min(scores), max(scores)
-    padding = max(25, (max_elo - min_elo) * 0.17)
-    lower, upper = min_elo - padding, max_elo + padding
+    padding = max(25, min(250, (max_elo - min_elo) * 0.17))
+    lower, upper = max(-25, min_elo - padding), max_elo + padding
+    next_cutoff = next((tier.cutoff for tier in _RANK_TIERS if tier.cutoff > scores[-1]), None)
+    if next_cutoff is not None:
+        upper = max(upper, next_cutoff + max(25, (next_cutoff - lower) * 0.12))
+    _draw_rank_bands(axis, lower, upper, next_cutoff, muted)
 
     axis.scatter(
         1, scores[0], color=background if deltas else mint, edgecolors=mint,
@@ -113,15 +185,13 @@ def build_ranked_graph(scores: list[int]) -> io.BytesIO:
         axis.set_xticks([tick for tick in ticks if 1 <= tick <= count])
     x_padding = max(0.45, (count - 1) * 0.035)
     axis.set_xlim(1 - x_padding, count + x_padding)
-    axis.set_yticks(MaxNLocator(nbins=4, integer=True).tick_values(max(0, lower), upper))
+    axis.yaxis.set_major_locator(MaxNLocator(nbins=4, integer=True))
     axis.set_ylim(lower, upper)
     axis.xaxis.set_major_formatter(StrMethodFormatter("{x:,.0f}"))
     axis.yaxis.set_major_formatter(StrMethodFormatter("{x:,.0f}"))
     axis.set_title("Elo", loc="left", color=muted, fontsize=12, pad=6)
     axis.set_xlabel("Recorded Elo update", color=muted, fontsize=12, labelpad=6)
     axis.tick_params(colors=muted, labelsize=11, length=0, pad=5)
-    axis.set_axisbelow(True)
-    axis.yaxis.grid(True, color="#34374A", linewidth=0.8)
     for spine in axis.spines.values():
         spine.set_visible(False)
     output = io.BytesIO()
@@ -190,7 +260,7 @@ async def rankedgraph_cmd(
         discord.ui.MediaGallery(
             discord.MediaGalleryItem(
                 "attachment://ranked_graph.png",
-                description="Ranked Elo gains and drops by recorded update",
+                description="Ranked Elo gains and drops with color-coded rank bands and cutoffs",
             )
         ),
         discord.ui.ActionRow(
