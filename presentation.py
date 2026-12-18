@@ -19,13 +19,21 @@ async def resolve_tag(
     user: discord.User | None,
     tag: str | None,
 ) -> str:
+    return await resolve_player_tag(interaction.user, user, tag)
+
+
+async def resolve_player_tag(
+    author: discord.User | discord.Member,
+    user: discord.User | discord.Member | None,
+    tag: str | None,
+) -> str:
     if tag is not None:
         return validate_tag(tag)
-    target = user or interaction.user
+    target = user or author
     linked = await asyncio.to_thread(db_get, target.id)
     if linked:
         return _norm(linked)
-    if target.id == interaction.user.id:
+    if target.id == author.id:
         raise InvalidLookup(
             "Use `/link` to save your player tag, or supply the tag for this lookup."
         )

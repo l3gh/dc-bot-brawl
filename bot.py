@@ -31,10 +31,14 @@ RESTARTED_SECONDS = 5
 
 
 class BrawlBot(commands.Bot):
-    def __init__(self, api_key: str, test_guild_id: int | None = None) -> None:
+    def __init__(
+        self, api_key: str, test_guild_id: int | None = None, *, text_commands: bool = False
+    ) -> None:
+        intents = discord.Intents.none()
+        intents.guilds = intents.guild_messages = intents.message_content = text_commands
         super().__init__(
             command_prefix=commands.when_mentioned,
-            intents=discord.Intents.none(),
+            intents=intents,
             allowed_mentions=discord.AllowedMentions.none(),
             help_command=None,
             activity=RESTARTED_ACTIVITY,
@@ -90,6 +94,21 @@ class BrawlBot(commands.Bot):
             await self.change_presence(activity=NORMAL_ACTIVITY)
             log.info("Published Discord activity: %s", NORMAL_ACTIVITY.state)
 
+    async def on_message(self, message: discord.Message) -> None:
+        if not self.intents.message_content or message.author.bot or message.webhook_id:
+            return
+        if not message.guild or (self.test_guild_id and message.guild.id != self.test_guild_id):
+            return
+        if not message.content.startswith("."):
+            return
+        command, *args = message.content.split()
+        if command.lower() not in (".rg", ".rankedgraph"):
+            return
+        try:
+            await ranked.ranked_graph_text(message, self.session, args)
+        except InvalidLookup as error:
+            await message.channel.send(embed=_err(str(error)))
+
     async def on_app_command_completion(
         self, interaction: discord.Interaction, command: app_commands.Command
     ) -> None:
@@ -126,6 +145,7 @@ class BrawlBot(commands.Bot):
     name="help", description="See what the bot can look up and how to link a tag."
 )
 async def help_cmd(interaction: discord.Interaction) -> None:
+    aliases = " You can also type `.rg` or `.rankedgraph`." if interaction.client.intents.message_content else ""
     card = Card("BrawlBot")
     card.layout(
         discord.ui.TextDisplay(
@@ -137,7 +157,7 @@ async def help_cmd(interaction: discord.Interaction) -> None:
             "Look up another player by tag or Discord user, or use `/compare` for a head-to-head."
         ),
         discord.ui.TextDisplay(
-            "`/rankedgraph` charts saved Ranked Elo for a tracked player by season."
+            "`/rankedgraph` charts saved Ranked Elo for a tracked player by season." + aliases
         ),
         discord.ui.TextDisplay(
             "**Clubs and maps**\n`/club` includes the member roster. "
@@ -207,7 +227,11 @@ def main() -> None:
     guild = os.getenv("DISCORD_TEST_GUILD_ID", "").strip()
     if guild and (not guild.isdecimal() or int(guild) <= 0):
         raise SystemExit("DISCORD_TEST_GUILD_ID must be a Discord server ID.")
-    bot = BrawlBot(key, int(guild) if guild else None)
+    bot = BrawlBot(
+        key,
+        int(guild) if guild else None,
+        text_commands=os.getenv("DISCORD_TEXT_COMMANDS", "").strip() == "1",
+    )
     bot.run(token, root_logger=True)
     if bot.restart_interaction_id is not None:
         os.execv(sys.executable, sys.orig_argv)
