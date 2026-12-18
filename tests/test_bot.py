@@ -178,6 +178,7 @@ class HelperTests(unittest.TestCase):
                 "events",
                 "rankings",
                 "rankedgraph",
+                "schedules",
                 "help",
                 "restart",
             },

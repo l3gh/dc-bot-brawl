@@ -9,6 +9,7 @@ BrawlBot brings Brawl Stars profiles, clubs, rankings and the map rotation into 
 | `/club` | A club card with a **Members** button. Use `C:#TAG` for a direct club lookup. |
 | `/rankings` | Global player standings by default. Choose a club ranking, a country, or a specific brawler. |
 | `/rankedgraph` | Recorded Ranked Elo for a tracked player. Uses your linked tag and the latest tracked season by default. |
+| `/schedules` | Manage automatic Ranked graph posts in this server. |
 | `/events` | Live and upcoming maps, with local start and end times. |
 | `/link`, `/unlink` | Save or remove your default player tag. |
 | `/help` | Command guide. |
@@ -40,6 +41,39 @@ To enable the text aliases, open **Bot → Privileged Gateway Intents** in the D
 Run the bot under a process supervisor if you want automatic restarts after failures. Set `LOG_WEBHOOK_URL` to send optional command audit messages to Discord.
 
 Existing links carry over through the same SQLite database. By default it is `linked_tags.db` next to `bot.py`. To reuse it from a new checkout or location, set `DATABASE_PATH` to the original file or copy it beside the new entry point. Keep the database and `.env` private.
+
+## Scheduled Ranked graphs
+
+Set `RANKED_POST_TAGS` to a comma-separated list of 1–25 public player tags already tracked by the collector, without #. Install the system time zone database (or Python's `tzdata` package). Restart the bot to sync the command. No server starts posting automatically.
+
+In a server, members with Manage Server and the bot owner can open **/schedules → Ranked graphs**. Choose up to ten player graph attachments, a text channel and a time. Give the bot View Channel, Send Messages and Attach Files there. **Preview** sends the actual message privately. **Save** enables the first schedule. Edits require a fresh preview and preserve a paused state. **Pause** and **Resume** immediately affect the saved schedule and discard drafts. **Back** discards edits.
+
+Each server has one schedule in the same SQLite database as player links. Use a daily local time such as `18:30` in `Europe/Berlin`, or an interval of 5–10080 minutes from save or resume. A missing spring hour shifts forward by the gap. A repeated hour runs once at its first occurrence. Discord displays next runs and collection times in each viewer's zone.
+
+The bot checks every 30 seconds and combines missed runs into one delivery. It claims the occurrence before sending to avoid duplicate attempts across restarts. A crash, inaccessible channel or missing snapshot can skip that delivery. Check the bot log for failures. Each graph uses the latest saved season and shows the last observation time, even while collection is paused. Previews and posts only read the public tracker. Use a separate database for test instances.
+
+## Optional owner controls for collection
+
+The existing persistent `brawl-ranked.timer` runs every five minutes with 10-second accuracy. It starts the oneshot `brawl-ranked.service`, whose `/opt/brawl-ranked/collect.py` reads its own tracked tags and systemd credential, records SQLite history and publishes JSON in `/srv/brawl-ranked`. Leave these in place. The bot needs no collector key or history access. This integration operates independently of L3Hub.
+
+On the same Linux host, verify the existing units with `systemctl cat brawl-ranked.timer brawl-ranked.service`. The helper expects a single hourly calendar of the form `*-*-* *:00/5:00`. Use a dedicated bot account that can invoke sudo. Install the reviewed helper outside the bot checkout and keep it and its parent directories writable only by root.
+
+```sh
+sudo install -o root -g root -m 0755 ranked_timer.py /usr/local/sbin/brawl-ranked-control
+sudo visudo -f /etc/sudoers.d/brawl-ranked-control
+```
+
+Add this rule with the actual bot account in place of `brawlbot`. The helper accepts only one allowlisted argument and uses fixed unit names.
+
+```sudoers
+brawlbot ALL=(root) NOPASSWD: /usr/local/sbin/brawl-ranked-control
+```
+
+As the bot account, verify `sudo -n /usr/local/sbin/brawl-ranked-control status`. Then set `RANKED_TIMER_CONTROL=1` and restart the bot. Only the bot owner sees the global task. Installation and status checks leave the timer unchanged.
+
+* **Timing → Save** writes only `/etc/systemd/system/brawl-ranked.timer.d/90-discord.conf`, reloads systemd and restarts the timer if active. Choose 5, 6, 10, 12, 15, 20 or 30 minutes, aligned to the hour.
+* **Pause** disables and stops the timer. **Resume** enables and starts it. Systemd persistence can trigger a catch-up run. **Run now** requests a single service start even when paused. Check `journalctl -u brawl-ranked.service` for the outcome.
+* To uninstall, unset the flag, remove the sudo rule and helper, remove only the above drop-in if present, run `sudo systemctl daemon-reload` and restore the timer's previous enablement and running state.
 
 ## Tests
 
