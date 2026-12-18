@@ -18,6 +18,8 @@ The person who runs a command can use its controls for three minutes. The **Braw
 
 `/rankedgraph` reads saved snapshots from the [l3gh.com Ranked tracker](https://l3gh.com/tools/ranked/). The chart starts at the first saved Elo, then spaces each recorded change evenly. Gains are mint and drops are coral. The background uses rank badge colors, and a dashed line marks the next Elo cutoff when there is one. One change can cover several matches.
 
+When text commands are enabled, type `.rg` or `.rankedgraph` in a server channel for the same chart. Use `.rg 50` for your linked player in season 50, `.rg #PPQ9` for another player, or `.rankedgraph @user 50` with a Discord mention. Prefix numeric tags with `#` so they aren't read as seasons. Replies and errors are visible in the channel.
+
 ## Setup
 
 Use Python 3.10 or later. The bot is tested on 3.10 and 3.13.
@@ -30,8 +32,10 @@ cp .env.example .env
 
 1. In the [Discord Developer Portal](https://discord.com/developers/applications), set the bot username to **BrawlBot** and copy its bot token into `DISCORD_TOKEN`.
 2. Create a key in the [Brawl Stars Developer Portal](https://developer.brawlstars.com/) and set `BS_API_KEY`. Allow the public outbound IP of the host that runs BrawlBot.
-3. Add the Discord app to your server with the `bot` and `applications.commands` scopes. Give it View Channel, Send Messages, Embed Links and Attach Files. Add Send Messages in Threads if needed. Leave privileged gateway intents disabled.
+3. Add the Discord app to your server with the `bot` and `applications.commands` scopes. Give it View Channel, Send Messages, Embed Links and Attach Files. Add Send Messages in Threads if needed. Slash commands alone need no privileged intents.
 4. Run `.venv/bin/python bot.py`. The bot syncs its slash commands once per process startup. To register only in a test server, set `DISCORD_TEST_GUILD_ID` before starting the test instance.
+
+To enable the text aliases, open **Bot → Privileged Gateway Intents** in the Discord Developer Portal and turn on **Message Content Intent**. Verified apps need [Discord approval](https://docs.discord.com/developers/events/gateway#privileged-intents). Then set `DISCORD_TEXT_COMMANDS=1` in `.env` and restart. Discord can reject the connection if the setting is enabled before access is granted. If `DISCORD_TEST_GUILD_ID` is set, the aliases only work in that server.
 
 Run the bot under a process supervisor if you want automatic restarts after failures. Set `LOG_WEBHOOK_URL` to send optional command audit messages to Discord.
 

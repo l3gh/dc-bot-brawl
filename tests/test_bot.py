@@ -470,6 +470,66 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
             gallery["items"][0]["media"]["url"], "attachment://trophy_graph.png"
         )
 
+    async def test_ranked_text_aliases_share_chart_and_player_defaults(self):
+        instance = bot.BrawlBot("test", text_commands=True)
+        self.assertTrue(instance.intents.guild_messages)
+        self.assertTrue(instance.intents.message_content)
+        message = MagicMock(webhook_id=None)
+        message.author.bot = False
+        message.author.id = 123
+        message.mentions = [MagicMock(id=456)]
+        for content, target, season in (
+            (".rg", 123, 51),
+            (".rankedgraph <@456> 50", 456, 50),
+            (".rg 50", 123, 50),
+            (".rg #PPQ9 50", None, 50),
+        ):
+            message.content = content
+            message.channel.send = AsyncMock()
+            with (
+                self.subTest(content=content),
+                patch.object(presentation, "db_get", return_value="PPQ9") as lookup,
+                patch.object(ranked, "tracker_json", side_effect=[
+                    {"tag": "PPQ9", "seasons": [50, 51]},
+                    {"season": season, "points": [[1796035200000, 5340]]},
+                ]) as read,
+            ):
+                await instance.on_message(message)
+                if target is None:
+                    lookup.assert_not_called()
+                else:
+                    lookup.assert_called_once_with(target)
+                read.assert_awaited_with(instance.session, f"PPQ9-{season}.json")
+                reply = message.channel.send.await_args.kwargs
+                self.assertEqual(reply["file"].filename, "ranked_graph.png")
+                self.assertIn(f"Season {season}", card_text(reply["view"]))
+
+    async def test_ranked_text_filters_and_errors(self):
+        disabled = bot.BrawlBot("test")
+        self.assertFalse(disabled.intents.message_content)
+        instance = bot.BrawlBot("test", test_guild_id=42, text_commands=True)
+        message = MagicMock(content=".rg", webhook_id=None)
+        message.author.bot = False
+        message.guild.id = 42
+        message.channel.send = AsyncMock()
+        with patch.object(ranked, "ranked_graph_text") as handler:
+            await disabled.on_message(message)
+            message.author.bot = True
+            await instance.on_message(message)
+            message.author.bot = False
+            message.guild.id = 43
+            await instance.on_message(message)
+            message.guild.id = 42
+            message.content = ".rgextra"
+            await instance.on_message(message)
+            handler.assert_not_awaited()
+
+        for content, expected in ((".rg", "/link"), (".rg #PPQ9 bad", "Use `.rg")):
+            message.content = content
+            with patch.object(presentation, "db_get", return_value=None):
+                await instance.on_message(message)
+            self.assertIn(expected, message.channel.send.await_args.kwargs["embed"].description)
+
     async def test_rankedgraph_uses_linked_tag_and_attaches_latest_season_chart(self):
         interaction = interaction_mock()
         session = interaction.client.session

@@ -16,7 +16,7 @@ from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator, StrMethodFormatter
 
 from brawl_api import InvalidLookup, validate_tag
-from presentation import BS_MINT, Card, display_name, resolve_tag
+from presentation import BS_MINT, Card, display_name, resolve_player_tag
 from trophy_chart import graph_lock
 
 
@@ -215,8 +215,45 @@ async def rankedgraph_cmd(
     season: int | None = None,
 ) -> None:
     await interaction.response.defer()
-    tag = validate_tag(await resolve_tag(interaction, user, tag))
-    session = interaction.client.session
+    tag = await resolve_player_tag(interaction.user, user, tag)
+    card, file = await ranked_graph_card(interaction.client.session, tag, season)
+    await card.send(interaction, file=file)
+
+
+async def ranked_graph_text(
+    message: discord.Message, session: aiohttp.ClientSession, args: list[str]
+) -> None:
+    usage = "Use `.rg [#TAG or @user] [season]`, for example `.rg #PPQ9 50`."
+    season = None
+    if args and args[-1].isdecimal():
+        if len(args[-1]) > 16:
+            raise InvalidLookup(usage)
+        season = int(args.pop())
+        if season <= 0:
+            raise InvalidLookup(usage)
+    if len(args) > 1:
+        raise InvalidLookup(usage)
+
+    tag = args[0] if args else None
+    user = None
+    if tag and tag.startswith("<@"):
+        user = next(
+            (u for u in message.mentions if tag in (f"<@{u.id}>", f"<@!{u.id}>")),
+            None,
+        )
+        if user is None:
+            raise InvalidLookup(usage)
+        tag = None
+
+    tag = await resolve_player_tag(message.author, user, tag)
+    card, file = await ranked_graph_card(session, tag, season)
+    await message.channel.send(view=card, file=file)
+
+
+async def ranked_graph_card(
+    session: aiohttp.ClientSession, tag: str, season: int | None
+) -> tuple[Card, discord.File]:
+    tag = validate_tag(tag)
     profile = await tracker_json(session, f"{tag}.json")
     if profile is None:
         raise InvalidLookup(f"The tracker has no saved Ranked Elo for `#{tag}` yet.")
@@ -270,4 +307,4 @@ async def rankedgraph_cmd(
         ),
         subtitle=f"Ranked Elo · `#{tag}` · Season {season}",
     )
-    await card.send(interaction, file=discord.File(output, filename="ranked_graph.png"))
+    return card, discord.File(output, filename="ranked_graph.png")
