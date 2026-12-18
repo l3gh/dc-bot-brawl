@@ -29,6 +29,13 @@ def _db():
 def db_init() -> None:
     with _db() as con:
         con.execute("""
+            CREATE TABLE IF NOT EXISTS ranked_posts (
+                guild INTEGER PRIMARY KEY, channel INTEGER NOT NULL,
+                tags TEXT NOT NULL, timing TEXT NOT NULL, zone TEXT NOT NULL,
+                due INTEGER, revision INTEGER NOT NULL
+            )
+        """)
+        con.execute("""
             CREATE TABLE IF NOT EXISTS linked_tags (
                 discord_id INTEGER PRIMARY KEY,
                 bs_tag     TEXT NOT NULL,

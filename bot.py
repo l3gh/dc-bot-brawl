@@ -16,10 +16,12 @@ import clubs
 import discovery
 import players
 import ranked
+import schedules
 from brawl_api import BrawlAPI, BSError, InvalidLookup
 from logger import log_interaction
 from player_store import db_init
 from presentation import Card, _err
+from scheduled_posts import Posts
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +37,8 @@ class BrawlBot(commands.Bot):
         self, api_key: str, test_guild_id: int | None = None, *, text_commands: bool = False
     ) -> None:
         intents = discord.Intents.none()
-        intents.guilds = intents.guild_messages = intents.message_content = text_commands
+        intents.guilds = True
+        intents.guild_messages = intents.message_content = text_commands
         super().__init__(
             command_prefix=commands.when_mentioned,
             intents=intents,
@@ -54,6 +57,7 @@ class BrawlBot(commands.Bot):
             *clubs.COMMANDS,
             *discovery.COMMANDS,
             ranked.rankedgraph_cmd,
+            schedules.schedules_cmd,
             help_cmd,
             restart_cmd,
         ):
@@ -73,8 +77,12 @@ class BrawlBot(commands.Bot):
             self.tree.copy_global_to(guild=guild)
         synced = await self.tree.sync(guild=guild)
         log.info("Synced %d slash commands", len(synced))
+        self.posts = Posts(self)
+        self.posts.tick.start()
 
     async def close(self) -> None:
+        if hasattr(self, "posts"):
+            self.posts.tick.cancel()
         try:
             await super().close()
         finally:
@@ -157,6 +165,7 @@ async def help_cmd(interaction: discord.Interaction) -> None:
             "Look up another player by tag or Discord user, or use `/compare` for a head-to-head."
         ),
         discord.ui.TextDisplay(
+            "`/schedules` sets up automatic Ranked graphs for server managers.\n"
             "`/rankedgraph` charts saved Ranked Elo for a tracked player by season." + aliases
         ),
         discord.ui.TextDisplay(

@@ -250,9 +250,9 @@ async def ranked_graph_text(
     await message.channel.send(view=card, file=file)
 
 
-async def ranked_graph_card(
+async def ranked_history(
     session: aiohttp.ClientSession, tag: str, season: int | None
-) -> tuple[Card, discord.File]:
+) -> tuple[dict, int, dict, list[datetime], list[int]]:
     tag = validate_tag(tag)
     profile = await tracker_json(session, f"{tag}.json")
     if profile is None:
@@ -278,6 +278,14 @@ async def ranked_graph_card(
     if not times:
         raise InvalidLookup(f"No saved Ranked Elo for `#{tag}` in season {season}.")
 
+    return profile, season, data, times, scores
+
+
+async def ranked_graph_card(
+    session: aiohttp.ClientSession, tag: str, season: int | None
+) -> tuple[Card, discord.File]:
+    profile, season, data, times, scores = await ranked_history(session, tag, season)
+    tag = profile["tag"]
     updates = [score for score, _ in groupby(scores)]
     async with graph_lock:
         output = await asyncio.to_thread(build_ranked_graph, updates)
