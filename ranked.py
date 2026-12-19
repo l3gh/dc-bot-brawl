@@ -1,4 +1,4 @@
-"""Show Ranked Elo snapshots saved by the l3gh.com tracker."""
+"""Show Ranked Elo snapshots saved by the BrawlHub tracker."""
 
 import asyncio
 import io
@@ -20,7 +20,8 @@ from presentation import BS_MINT, Card, display_name, resolve_player_tag
 from trophy_chart import graph_lock
 
 
-TRACKER_URL = "https://l3gh.com"
+TRACKER_URL = "https://brawl.l3gh.com"
+SNAPSHOT_URL = "https://media.l3gh.com/brawl-ranked"
 TRACKER_UNAVAILABLE = "The Ranked Elo tracker is unavailable. Try again shortly."
 MAX_DELTA_LABELS = 12
 
@@ -53,7 +54,7 @@ _RANK_TIERS = tuple(
 async def tracker_json(session: aiohttp.ClientSession, file: str) -> dict | None:
     try:
         async with session.get(
-            f"{TRACKER_URL}/api/brawl-ranked/{file}", allow_redirects=False
+            f"{SNAPSHOT_URL}/{file}", allow_redirects=False
         ) as response:
             if response.status == 404:
                 return None
@@ -310,7 +311,7 @@ async def ranked_graph_card(
         ),
         discord.ui.ActionRow(
             discord.ui.Button(
-                label="Open web tracker", url=f"{TRACKER_URL}/tools/ranked/?tag={tag}"
+                label="Open web tracker", url=f"{TRACKER_URL}/ranked/?tag={tag}"
             )
         ),
         subtitle=f"Ranked Elo · `#{tag}` · Season {season}",

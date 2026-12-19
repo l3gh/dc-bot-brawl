@@ -17,7 +17,7 @@ BrawlBot brings Brawl Stars profiles, clubs, rankings and the map rotation into 
 
 The person who runs a command can use its controls for three minutes. The **Brawlers**, **Recent battles**, **Trophy chart**, and **Members** buttons open private replies so the original card stays visible in the channel.
 
-`/rankedgraph` reads saved snapshots from the [l3gh.com Ranked tracker](https://l3gh.com/tools/ranked/). The chart starts at the first saved Elo, then spaces each recorded change evenly. Gains are mint and drops are coral. The background uses rank badge colors, and a dashed line marks the next Elo cutoff when there is one. One change can cover several matches.
+`/rankedgraph` reads saved snapshots from the [BrawlHub Ranked tracker](https://brawl.l3gh.com/ranked/). The chart starts at the first saved Elo, then spaces each recorded change evenly. Gains are mint and drops are coral. The background uses rank badge colors, and a dashed line marks the next Elo cutoff when there is one. One change can cover several matches.
 
 When text commands are enabled, type `.rg` or `.rankedgraph` in a server channel for the same chart. Use `.rg 50` for your linked player in season 50, `.rg #PPQ9` for another player, or `.rankedgraph @user 50` with a Discord mention. Prefix numeric tags with `#` so they aren't read as seasons. Replies and errors are visible in the channel.
 

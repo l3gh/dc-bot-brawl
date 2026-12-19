@@ -563,7 +563,7 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         graph.assert_called_once_with([5340, 5300, 5340, 5280])
         interaction.response.defer.assert_awaited_once()
         expected_urls = [
-            f"{ranked.TRACKER_URL}/api/brawl-ranked/{file}"
+            f"{ranked.SNAPSHOT_URL}/{file}"
             for file in ("PPQ9.json", "PPQ9-51.json")
         ]
         self.assertEqual(
@@ -577,7 +577,7 @@ class DiscordTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Last checked <t:1796122800:f>", card_text(reply["view"]))
         self.assertEqual(
             button(reply["view"], "Open web tracker").url,
-            f"{ranked.TRACKER_URL}/tools/ranked/?tag=PPQ9",
+            f"{ranked.TRACKER_URL}/ranked/?tag=PPQ9",
         )
         gallery = next(
             item for item in reply["view"].to_components()[0]["components"] if item["type"] == 12
